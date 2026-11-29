@@ -1,0 +1,43 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{7D5749EF-BE22-4DD8-85FF-9A6DE3291919}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BudgetBoard.Core", "src\BudgetBoard.Core\BudgetBoard.Core.csproj", "{045C58A9-7F93-448B-BFA4-AAD4F8C2CA43}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{92ABB9A6-FD12-4A56-BE6F-1547C71EFB30}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BudgetBoard.Tests", "tests\BudgetBoard.Tests\BudgetBoard.Tests.csproj", "{870D29AA-63B7-48A9-9407-EB9168B15BB9}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BudgetBoard", "src\BudgetBoard\BudgetBoard.csproj", "{FC69AB83-AA03-4BB8-A608-6B22BAE48F02}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{045C58A9-7F93-448B-BFA4-AAD4F8C2CA43}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{045C58A9-7F93-448B-BFA4-AAD4F8C2CA43}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{045C58A9-7F93-448B-BFA4-AAD4F8C2CA43}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{045C58A9-7F93-448B-BFA4-AAD4F8C2CA43}.Release|Any CPU.Build.0 = Release|Any CPU
+		{870D29AA-63B7-48A9-9407-EB9168B15BB9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{870D29AA-63B7-48A9-9407-EB9168B15BB9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{870D29AA-63B7-48A9-9407-EB9168B15BB9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{870D29AA-63B7-48A9-9407-EB9168B15BB9}.Release|Any CPU.Build.0 = Release|Any CPU
+		{FC69AB83-AA03-4BB8-A608-6B22BAE48F02}.Debug|Any CPU.ActiveCfg = Debug|x64
+		{FC69AB83-AA03-4BB8-A608-6B22BAE48F02}.Debug|Any CPU.Build.0 = Debug|x64
+		{FC69AB83-AA03-4BB8-A608-6B22BAE48F02}.Release|Any CPU.ActiveCfg = Release|x64
+		{FC69AB83-AA03-4BB8-A608-6B22BAE48F02}.Release|Any CPU.Build.0 = Release|x64
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{045C58A9-7F93-448B-BFA4-AAD4F8C2CA43} = {7D5749EF-BE22-4DD8-85FF-9A6DE3291919}
+		{870D29AA-63B7-48A9-9407-EB9168B15BB9} = {92ABB9A6-FD12-4A56-BE6F-1547C71EFB30}
+		{FC69AB83-AA03-4BB8-A608-6B22BAE48F02} = {7D5749EF-BE22-4DD8-85FF-9A6DE3291919}
+	EndGlobalSection
+EndGlobal

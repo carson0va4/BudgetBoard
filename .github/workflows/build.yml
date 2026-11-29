@@ -1,0 +1,117 @@
+# Builds and tests Budget Board on every push and pull request.
+# Pushing a tag like v0.7.0 (matching <Version> in Directory.Build.props) also publishes a GitHub release.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# Read-only unless a job asks for more (only the release job does).
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  interface:
+    name: Interface (logic tests, built page up to date)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax check
+        run: node --check ui/logic.js && node --check ui/app.js
+      - name: Logic tests
+        run: node --test tests/ui/logic.test.mjs
+      - name: Built page matches its sources
+        run: |
+          python3 ui/build.py
+          if ! git diff --quiet -- src/BudgetBoard/ui/index.html; then
+            echo "::error file=src/BudgetBoard/ui/index.html::The built page is out of date. Run 'python ui/build.py' and commit the result."
+            exit 1
+          fi
+
+  windows:
+    name: Windows app (tests, BudgetBoard.exe)
+    needs: interface
+    runs-on: windows-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Read version
+        id: version
+        shell: pwsh
+        run: |
+          [xml]$props = Get-Content Directory.Build.props
+          $v = "$($props.Project.PropertyGroup.Version)".Trim()
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Version '$v' in Directory.Build.props isn't x.y.z" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+      - name: Release tag matches the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: if ($env:TAG -ne "v$env:VERSION") { throw "Tag $env:TAG doesn't match version $env:VERSION in Directory.Build.props" }
+      - name: Core tests
+        run: dotnet run --project tests/BudgetBoard.Tests -c Release
+      - name: Build BudgetBoard.exe
+        run: dotnet publish src/BudgetBoard -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o publish
+      - name: Name the downloads
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item publish/BudgetBoard.exe "out/BudgetBoard-$env:VERSION-win-x64.exe"
+          Copy-Item src/BudgetBoard/ui/index.html "out/BudgetBoard-$env:VERSION.html"
+          Get-ChildItem out | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content -Encoding ascii out/SHA256SUMS.txt
+          $exe = Get-Item "out/BudgetBoard-$env:VERSION-win-x64.exe"
+          "## Budget Board $env:VERSION" >> $env:GITHUB_STEP_SUMMARY
+          "- Windows app: ``$($exe.Name)`` ($([math]::Round($exe.Length / 1MB, 1)) MB)" >> $env:GITHUB_STEP_SUMMARY
+          "- Browser version: ``BudgetBoard-$env:VERSION.html``" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BudgetBoard-${{ steps.version.outputs.version }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ needs.windows.outputs.version }}
+        run: python3 tools/release_notes.py "$VERSION" > notes.md
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.windows.outputs.version }}
+        run: gh release create "$TAG" out/* --title "Budget Board $VERSION" --notes-file notes.md --verify-tag

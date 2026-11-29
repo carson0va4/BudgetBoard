@@ -1,0 +1,15 @@
+# Build output
+bin/
+obj/
+publish/
+out/
+*.user
+.vs/
+build-log.txt
+
+# Never commit budget data, backups or exports
+budget-board-data*.json
+*.unreadable-*.json
+Backups/
+budget-board-backup-*.json
+budget-transactions-*.csv

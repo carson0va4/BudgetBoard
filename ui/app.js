@@ -1,0 +1,1320 @@
+/* ===== Budget Board: interface ===== */
+(() => {
+  'use strict';
+  const L = BudgetLogic;
+  const APP_VERSION = '__APP_VERSION__';  // filled in from Directory.Build.props by ui/build.py
+
+  // ---- Tweakable constants ----
+  const TEAL = '#0e7f81';               // default accent (custom accent overrides it)
+  const SAVE_DELAY_MS = 800;            // wait this long after the last change before writing your data file
+  const LOAD_TIMEOUT_MS = 10000;        // give up waiting for saved data after this long
+  const IMPORT_MAX_BYTES = 20 * 1024 * 1024;   // backups can hold a house photo, so allow up to 20 MB
+  const PHOTO_MAX_INPUT_BYTES = 30 * 1024 * 1024; // refuse pictures bigger than this before reading them
+  const PHOTO_MAX_W = 1800, PHOTO_MAX_H = 1200;   // house photos are shrunk to fit this, to keep the data file small
+  const PHOTO_QUALITY = 0.82;                     // JPEG quality for the stored photo
+  const DATA_FILE_NAME = 'budget-board-data.json'; // suggested name for your data file
+  const DATA_FILE_MAX_BYTES = 20 * 1024 * 1024;    // refuse to open data files bigger than this
+  const TABLE_ROWS = 400;               // transactions shown at once
+  const CURRENCIES = { AUD: 'en-AU', NZD: 'en-NZ', USD: 'en-US', CAD: 'en-CA', GBP: 'en-GB', EUR: 'en-IE' };
+  const LS = { state: 'budgetboard.state', savedAt: 'budgetboard.savedAt', theme: 'budgetboard.theme', accentMode: 'budgetboard.accentMode', accentCustom: 'budgetboard.accentCustom' };
+  // Saving straight to a file needs the File System Access API (Edge and Chrome; not Firefox).
+  // Inside the Budget Board desktop app, the window (WebView2) carries messages to and from the Windows host.
+  const HOST = window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === 'function' ? window.chrome.webview : null;
+  const FS_OK = !HOST && typeof window.showSaveFilePicker === 'function' && typeof window.showOpenFilePicker === 'function' && typeof indexedDB !== 'undefined';
+  const PAGES = {
+    overview: { title: 'Overview', sub: 'Bills, home loan, spending and transactions side by side. They all read one ledger, so a change in one shows up everywhere.' },
+    transactions: { title: 'Transactions', sub: 'Every dollar in and out. Paying a bill or a loan repayment adds a row here for you.' },
+    import: { title: 'Import transactions', sub: 'Bring in a CSV from your bank. Every row gets a category you can check before anything is saved.' },
+    bills: { title: 'Bills', sub: 'Regular payments and when they fall due. Mark one paid and it’s recorded as a transaction and rolled to its next date.' },
+    loan: { title: 'Home loan', sub: 'Balance, repayments and how extra payments or your offset change the payoff date.' },
+    super: { title: 'Super', sub: 'Where your super is heading at current Australian rates, what extra contributions would do, and your balance over time.' },
+    spending: { title: 'Spending & budgets', sub: 'Monthly limits per category, measured against what you’ve actually spent this month.' },
+    preferences: { title: 'Preferences', sub: 'Appearance, currency and your data.' },
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const today = () => L.iso(new Date());
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
+
+  // ---- DOM helper: user text always goes in as text nodes ----
+  function el(tag, attrs, ...kids) {
+    const n = document.createElement(tag);
+    if (attrs) for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false) continue;
+      if (k === 'class') n.className = v;
+      else if (k === 'text') n.textContent = v;
+      else if (k.startsWith('on') && typeof v === 'function') n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of kids.flat()) { if (c == null || c === false) continue; n.append(c instanceof Node ? c : document.createTextNode(String(c))); }
+    return n;
+  }
+
+  // ---- State ----
+  let state = null;
+  const ui = { txMonth: 'all', txCat: 'all', txSearch: '', superReal: true };
+  let fileHandle = null;                 // FileSystemFileHandle of your data file
+  let fileStatus = 'none';               // none | connected | needs-permission | error
+  let fileError = null, saving = false, saveQueued = false, saveTimer = null;
+
+  function loadLocal() {
+    const raw = lsGet(LS.state); if (!raw) return null;
+    try { return L.normaliseState(JSON.parse(raw)); } catch (e) { return null; }
+  }
+  const serialise = () => JSON.stringify(state);
+  function sortTx() { state.transactions.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)); }
+  const fileName = () => (fileHandle && fileHandle.name) || DATA_FILE_NAME;
+
+  // ---- Tiny IndexedDB key/value store: remembers which data file you picked ----
+  function idb(mode, fn) {
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open('budgetboard', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('kv');
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => { let tx, req; try { tx = open.result.transaction('kv', mode); req = fn(tx.objectStore('kv')); } catch (e) { open.result.close(); reject(e); return; } tx.oncomplete = () => { open.result.close(); resolve(req && req.result); }; tx.onerror = () => reject(tx.error); };
+    });
+  }
+  const idbGet = (k) => idb('readonly', (s) => s.get(k)).catch(() => null);
+  const idbSet = (k, v) => idb('readwrite', (s) => s.put(v, k)).catch(() => null);
+  const idbDel = (k) => idb('readwrite', (s) => s.delete(k)).catch(() => null);
+
+  // ---- Desktop app: the Windows host reads and writes the data file ----
+  const desktop = { ready: false, path: '', version: '', windowsAccent: '', dirty: false, lastAppearance: '' };
+  const isStr = (v, max) => typeof v === 'string' && v.length <= (max || 4096);
+  function hostSave() {
+    if (!HOST || !desktop.ready || state.isExample) return;
+    desktop.dirty = false; setChip('saving');
+    HOST.postMessage({ type: 'save', json: JSON.stringify(Object.assign({ app: 'Budget Board', savedAt: lsGet(LS.savedAt) || new Date().toISOString() }, state)) });
+  }
+  function adoptFileData(text, preferNewer) {
+    let parsed; try { parsed = JSON.parse(text); } catch (e) { fileError = 'The data file couldn’t be read.'; return false; }
+    let next; try { next = L.normaliseState(parsed); } catch (e) { fileError = e.message; return false; }
+    next.isExample = false;
+    const local = loadLocal(); const localAt = lsGet(LS.savedAt); const fileAt = typeof parsed.savedAt === 'string' ? parsed.savedAt : '';
+    if (preferNewer && local && !local.isExample && localAt && fileAt && localAt > fileAt) { state = local; sortTx(); hostSave(); return true; }
+    state = next; sortTx(); lsSet(LS.state, serialise()); lsSet(LS.savedAt, fileAt || new Date().toISOString());
+    return true;
+  }
+  function onHostMessage(m) {
+    if (!m || typeof m !== 'object' || typeof m.type !== 'string') return;
+    switch (m.type) {
+      case 'init': {
+        if (!isStr(m.path, 1024) || !(m.data === null || isStr(m.data, 30000000))) return;
+        desktop.ready = true; desktop.path = m.path; desktop.version = isStr(m.version, 40) ? m.version : '';
+        desktop.windowsAccent = validHex(m.windowsAccent) || '';
+        fileError = isStr(m.error, 600) && m.error ? m.error : null;
+        if (m.data) adoptFileData(m.data, true);
+        else { const local = loadLocal(); if (local && !local.isExample) { state = local; sortTx(); hostSave(); } }
+        applyAccent(); render(); if (fileError) toast(fileError); break;
+      }
+      case 'saved': fileError = m.ok === true ? null : (isStr(m.error, 600) ? m.error : 'Couldn’t save the data file.'); setChip(); break;
+      case 'fileChanged': {
+        if (!isStr(m.path, 1024) || !(m.data === null || isStr(m.data, 30000000))) return;
+        desktop.path = m.path; fileError = null;
+        if (m.data) { if (adoptFileData(m.data, false)) toast('Opened ' + fileBase()); }
+        else { state.isExample = false; lsSet(LS.state, serialise()); hostSave(); toast('Now saving to ' + desktop.path); }
+        render(); break;
+      }
+      case 'windowsAccent': if (validHex(m.hex)) { desktop.windowsAccent = m.hex; if (lsGet(LS.accentMode) === 'windows') { applyAccent(); render(); } } break;
+      case 'exported': if (isStr(m.path, 1024)) toast('Saved ' + m.path); break;
+      case 'error': if (isStr(m.message, 600)) toast(m.message); break;
+      case 'flush': clearTimeout(saveTimer); if (desktop.dirty) hostSave(); HOST.postMessage({ type: 'flushed' }); break;
+      default: break;
+    }
+  }
+  const fileBase = () => desktop.path.split(/[\\/]/).pop() || 'your data file';
+  function isDark() { const t = document.documentElement.getAttribute('data-theme'); return t === 'dark' || (t !== 'light' && !!(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches)); }
+  function sendAppearance() {
+    if (!HOST) return;
+    const accent = validHex(getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()) || TEAL;
+    const key = isDark() + accent; if (key === desktop.lastAppearance) return; desktop.lastAppearance = key;
+    HOST.postMessage({ type: 'appearance', dark: isDark(), accent });
+  }
+
+  // ---- Save: browser copy right away, data file shortly after ----
+  function persist() {
+    if (state.isExample) { setChip(); return; }
+    lsSet(LS.state, serialise()); lsSet(LS.savedAt, new Date().toISOString());
+    if (HOST) { desktop.dirty = true; clearTimeout(saveTimer); if (desktop.ready) { saveTimer = setTimeout(hostSave, SAVE_DELAY_MS); setChip('saving'); } return; }
+    if (fileStatus === 'connected') { clearTimeout(saveTimer); saveTimer = setTimeout(writeFile, SAVE_DELAY_MS); setChip('saving'); }
+    else setChip();
+  }
+  async function writeFile() {
+    if (!fileHandle || fileStatus !== 'connected' || state.isExample) return;
+    if (saving) { saveQueued = true; return; }
+    saving = true; setChip('saving');
+    try {
+      const w = await fileHandle.createWritable();
+      await w.write(JSON.stringify(Object.assign({ app: 'Budget Board', savedAt: lsGet(LS.savedAt) || new Date().toISOString() }, state), null, 1));
+      await w.close(); fileError = null;
+    } catch (e) {
+      fileError = e && e.name === 'NotAllowedError' ? 'Lost permission to the data file. Reconnect it in Preferences.' : 'Couldn’t write ' + fileName() + '. Your changes are kept in this browser.';
+      if (e && e.name === 'NotAllowedError') fileStatus = 'needs-permission';
+    }
+    saving = false; setChip();
+    if (saveQueued) { saveQueued = false; writeFile(); }
+  }
+  async function readFile() {
+    const f = await fileHandle.getFile();
+    if (f.size > DATA_FILE_MAX_BYTES) throw new Error('That file is over 20 MB, so it isn’t a Budget Board data file.');
+    const text = (await f.text()).trim();
+    if (!text) { state.isExample = false; return 'empty'; }   // brand-new file: fill it with what's on screen
+    let parsed; try { parsed = JSON.parse(text); } catch (e) { throw new Error(fileName() + ' isn’t a Budget Board data file.'); }
+    const next = L.normaliseState(parsed); next.isExample = false;
+    const localAt = lsGet(LS.savedAt); const fileAt = typeof parsed.savedAt === 'string' ? parsed.savedAt : '';
+    // Keep whichever copy is newer: edits made while the file was disconnected aren't lost.
+    if (localAt && fileAt && localAt > fileAt && loadLocal() && !loadLocal().isExample) { state = loadLocal(); sortTx(); return 'local-newer'; }
+    state = next; sortTx(); lsSet(LS.state, serialise()); lsSet(LS.savedAt, fileAt || new Date().toISOString());
+    return 'loaded';
+  }
+  async function useHandle(h, how) {
+    fileHandle = h; await idbSet('fileHandle', h);
+    try {
+      const r = await readFile(); fileStatus = 'connected'; fileError = null;
+      if (r !== 'loaded') { lsSet(LS.state, serialise()); lsSet(LS.savedAt, new Date().toISOString()); await writeFile(); }
+      render(); toast(how === 'new' ? 'Now saving to ' + fileName() : r === 'local-newer' ? 'Connected. This browser had newer changes, so they were written to ' + fileName() : 'Opened ' + fileName());
+    } catch (e) { fileStatus = 'error'; fileError = e.message || 'Couldn’t open that file.'; render(); }
+  }
+  const pickerTypes = [{ description: 'Budget Board data', accept: { 'application/json': ['.json'] } }];
+  async function createDataFile() {
+    try { const h = await window.showSaveFilePicker({ suggestedName: DATA_FILE_NAME, types: pickerTypes }); state.isExample = false; await useHandle(h, 'new'); }
+    catch (e) { if (e && e.name !== 'AbortError') toast('Couldn’t create the file: ' + (e.message || 'unknown error')); }
+  }
+  async function openDataFile() {
+    try { const [h] = await window.showOpenFilePicker({ types: pickerTypes, multiple: false }); await useHandle(h, 'open'); }
+    catch (e) { if (e && e.name !== 'AbortError') toast('Couldn’t open the file: ' + (e.message || 'unknown error')); }
+  }
+  async function reconnectFile() {
+    if (!fileHandle) return;
+    try { const p = await fileHandle.requestPermission({ mode: 'readwrite' }); if (p === 'granted') await useHandle(fileHandle, 'reconnect'); else toast('Permission wasn’t given, so changes stay in this browser for now.'); }
+    catch (e) { fileStatus = 'error'; fileError = 'Couldn’t reopen ' + fileName() + '. It may have been moved or deleted.'; render(); }
+  }
+  async function forgetFile() { await idbDel('fileHandle'); fileHandle = null; fileStatus = 'none'; fileError = null; render(); toast('Stopped saving to the file. Your data stays in this browser.'); }
+  async function initFile() {
+    if (!FS_OK) return;
+    const h = await idbGet('fileHandle'); if (!h || typeof h.queryPermission !== 'function') return;
+    fileHandle = h;
+    try {
+      const p = await h.queryPermission({ mode: 'readwrite' });
+      if (p === 'granted') await useHandle(h, 'open'); else { fileStatus = 'needs-permission'; render(); }
+    } catch (e) { fileStatus = 'error'; fileError = 'Couldn’t reopen ' + fileName() + '.'; render(); }
+  }
+
+  function setChip(mode) {
+    const chip = $('saveChip'); let text, cls;
+    if (state.isExample) { text = 'Example data · changes aren’t saved'; cls = 'warn'; }
+    else if (HOST && !desktop.ready) { text = 'Opening your data file…'; cls = ''; }
+    else if (HOST && mode !== 'saving') { text = fileError ? 'Not saved to file: ' + fileError : 'Saved to ' + fileBase(); cls = fileError ? 'bad' : 'ok'; }
+    else if (mode === 'saving') { text = 'Saving…'; cls = ''; }
+    else if (fileStatus === 'connected' && !fileError) { text = 'Saved to ' + fileName(); cls = 'ok'; }
+    else if (fileStatus === 'needs-permission') { text = 'Data file needs reconnecting'; cls = 'warn'; }
+    else if (fileError) { text = 'File not saved · kept in this browser'; cls = 'bad'; }
+    else if (lsSet('budgetboard.probe', '1')) { text = 'Saved in this browser only'; cls = 'warn'; }
+    else { text = 'Not saved: browser storage is off'; cls = 'bad'; }
+    chip.textContent = text; chip.className = 'chip ' + cls; chip.title = fileError || '';
+    $('sideSave').textContent = HOST ? (desktop.path ? 'Your data is in ' + desktop.path + ', with a daily backup copy.' : '') : fileStatus === 'connected' ? 'Your data is in ' + fileName() + ' on this PC, with a copy in this browser.' : 'Your data stays on this PC, in this browser.';
+  }
+
+  // ---- Change + undo ----
+  function commit(mutate, message, opts) {
+    const before = serialise();
+    mutate(state); sortTx(); persist(); render();
+    if (message) toast(message, opts && opts.noUndo ? null : () => { state = L.normaliseState(JSON.parse(before)); persist(); render(); toast('Undone'); });
+  }
+  let toastTimer = null;
+  function toast(msg, undo) {
+    const t = $('toast'); t.replaceChildren(el('span', { text: msg }));
+    if (undo) t.append(el('button', { type: 'button', text: 'Undo', onclick: () => { t.classList.remove('show'); undo(); } }));
+    t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 6000);
+  }
+
+  // ---- Formatting ----
+  const fmtCache = {};
+  function fmt(kind) {
+    const cur = state.settings.currency; const key = cur + kind;
+    if (!fmtCache[key]) {
+      const loc = CURRENCIES[cur] || 'en-AU';
+      const o = kind === 'whole' ? { maximumFractionDigits: 0 } : kind === 'compact' ? { notation: 'compact', maximumFractionDigits: 1 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+      try { fmtCache[key] = new Intl.NumberFormat(loc, Object.assign({ style: 'currency', currency: cur }, o)); } catch (e) { fmtCache[key] = new Intl.NumberFormat('en-AU', o); }
+    }
+    return fmtCache[key];
+  }
+  const money = (n, kind) => fmt(kind || 'cents').format(n || 0);
+  const signed = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + money(Math.abs(n));
+  function fmtDate(s, withYear) { const d = L.parseDate(s); if (!d) return '—'; return d.toLocaleDateString('en-AU', withYear ? { day: 'numeric', month: 'short', year: 'numeric' } : { weekday: 'short', day: 'numeric', month: 'short' }); }
+  function relDays(s) {
+    const n = L.daysBetween(today(), s);
+    if (n === 0) return 'Due today'; if (n === 1) return 'Due tomorrow'; if (n > 1) return 'Due in ' + n + ' days';
+    return n === -1 ? '1 day overdue' : -n + ' days overdue';
+  }
+  function duration(periods, freq) {
+    if (!Number.isFinite(periods)) return 'never';
+    const months = Math.round(periods * 12 / L.FREQS[freq].perYear); const y = Math.floor(months / 12), m = months % 12;
+    return [y ? y + (y === 1 ? ' year' : ' years') : '', m ? m + (m === 1 ? ' month' : ' months') : ''].filter(Boolean).join(' ') || 'under a month';
+  }
+  const cat = (id) => state.categories.find((c) => c.id === id) || null;
+  const slotVar = (slot) => (slot === -1 ? 'var(--ink-4)' : slot ? 'var(--s' + slot + ')' : 'var(--s-other)');
+  const catDot = (id) => { const c = cat(id); return el('span', { class: 'dot', style: 'background:' + slotVar(c ? c.slot : 0), 'aria-hidden': 'true' }); };
+  const catLabel = (id) => el('span', { class: 'cat' }, catDot(id), (cat(id) || { name: 'Uncategorised' }).name);
+
+  // ---- Dialog forms ----
+  function openForm(cfg) {
+    const dlg = $('dlg'); dlg.replaceChildren();
+    const form = el('form', { class: 'form', novalidate: true });
+    form.append(el('h2', { id: 'dlgTitle', text: cfg.title }));
+    if (cfg.intro) form.append(el('p', { class: 'muted small', text: cfg.intro }));
+    const inputs = {};
+    const build = (f) => {
+      const id = 'f_' + f.id; let input;
+      if (f.type === 'select') {
+        input = el('select', { id });
+        for (const o of f.options) { const opt = el('option', { value: o.value, text: o.label }); if (String(o.value) === String(f.value)) opt.selected = true; input.append(opt); }
+      } else if (f.type === 'checkbox') { input = el('input', { id, type: 'checkbox' }); input.checked = !!f.value; }
+      else input = el('input', { id, type: f.type || 'text', value: f.value == null || (typeof f.value === 'number' && !Number.isFinite(f.value)) ? '' : String(f.value), step: f.step, min: f.min, max: f.max, placeholder: f.placeholder, inputmode: f.type === 'number' ? 'decimal' : null, autocomplete: 'off' });
+      inputs[f.id] = input;
+      if (f.type === 'checkbox') return el('label', { class: 'check' }, input, el('span', { text: f.label }));
+      return el('label', { class: 'field' }, el('span', { text: f.label }), input, f.hint ? el('small', { id: id + '_hint', text: f.hint }) : null);
+    };
+    for (const f of cfg.fields) form.append(Array.isArray(f) ? el('div', { class: 'field-pair' }, f.map(build)) : build(f));
+    const err = el('p', { class: 'form-error', role: 'alert' }); form.append(err);
+    const actions = el('div', { class: 'form-actions' });
+    if (cfg.danger) actions.append(el('button', { type: 'button', class: 'btn ghost danger', text: cfg.danger.label, onclick: () => { dlg.close(); cfg.danger.onClick(); } }));
+    actions.append(el('span', { class: 'spacer' }), el('button', { type: 'button', class: 'btn ghost', text: 'Cancel', onclick: () => dlg.close() }), el('button', { type: 'submit', class: 'btn primary', text: cfg.submit || 'Save' }));
+    form.append(actions);
+    const flat = cfg.fields.flat();
+    form.addEventListener('submit', (e) => {
+      e.preventDefault(); const v = {};
+      for (const f of flat) { const i = inputs[f.id]; v[f.id] = f.type === 'checkbox' ? i.checked : f.type === 'number' ? (i.value.trim() === '' ? NaN : Number(i.value)) : i.value.trim(); }
+      const msg = cfg.onSubmit(v); if (msg) { err.textContent = msg; return; }
+      dlg.close();
+    });
+    dlg.append(form);
+    if (cfg.onBuild) cfg.onBuild(inputs);
+    dlg.showModal();
+    const first = form.querySelector('input:not([type=checkbox]),select'); if (first) first.focus();
+  }
+  const catOptions = (kinds, allowNone) => (allowNone ? [{ value: '', label: 'Uncategorised' }] : []).concat(state.categories.filter((c) => kinds.includes(c.kind)).map((c) => ({ value: c.id, label: c.name })));
+  const freqOptions = (list) => (list || Object.keys(L.FREQS)).map((k) => ({ value: k, label: L.FREQS[k].label }));
+  const moneyOk = (n) => Number.isFinite(n) && n >= 0 && n < 1e8;
+
+  function txForm(t) {
+    const isIn = t ? t.amount >= 0 : false;
+    openForm({
+      title: t ? 'Edit transaction' : 'Add transaction',
+      intro: t && t.loan ? 'This is a home loan repayment. Changing the amount here won’t recalculate the loan; delete it and record the repayment again instead.' : t && t.billId ? 'Recorded when you marked a bill paid.' : null,
+      fields: [
+        [{ id: 'kind', label: 'Type', type: 'select', value: isIn ? 'in' : 'out', options: [{ value: 'out', label: 'Money out' }, { value: 'in', label: 'Money in' }] },
+          { id: 'amount', label: 'Amount', type: 'number', step: '0.01', min: '0', value: t ? Math.abs(t.amount) : '' }],
+        { id: 'description', label: 'Description', value: t ? t.description : '', placeholder: 'e.g. Woolworths' },
+        [{ id: 'date', label: 'Date', type: 'date', value: t ? t.date : today() },
+          { id: 'categoryId', label: 'Category', type: 'select', value: t ? t.categoryId || '' : (isIn ? 'income' : 'groceries'), options: catOptions(['spend', 'income', 'loan'], true) }],
+      ].concat(t && !t.loan && L.rulePatternFor(t.description) ? [{ id: 'remember', label: 'Use this category for “' + L.rulePatternFor(t.description) + '” in future imports', type: 'checkbox', value: false }] : []),
+      submit: t ? 'Save' : 'Add',
+      danger: t ? { label: 'Delete', onClick: () => deleteTx(t.id) } : null,
+      onBuild: (inp) => inp.kind.addEventListener('change', () => { if (!t) inp.categoryId.value = inp.kind.value === 'in' ? 'income' : (state.categories.find((c) => c.kind === 'spend') || { id: '' }).id; }),
+      onSubmit: (v) => {
+        if (!moneyOk(v.amount) || v.amount === 0) return 'Enter an amount above zero.';
+        if (!L.parseDate(v.date)) return 'Pick a date.';
+        const amount = L.round2(v.kind === 'in' ? v.amount : -v.amount);
+        const row = { date: v.date, description: v.description.slice(0, 80) || (v.kind === 'in' ? 'Money in' : 'Money out'), amount, categoryId: v.categoryId || null };
+        const pattern = t && v.remember && row.categoryId ? L.rulePatternFor(row.description) : '';
+        if (t) commit((s) => {
+          Object.assign(s.transactions.find((x) => x.id === t.id), row);
+          if (pattern) { s.rules = s.rules || []; const ex = s.rules.find((x) => x.pattern === pattern); if (ex) ex.categoryId = row.categoryId; else s.rules.push({ id: uid(), pattern, categoryId: row.categoryId }); }
+        }, pattern ? 'Transaction updated and rule saved for “' + pattern + '”' : 'Transaction updated');
+        else commit((s) => s.transactions.push(Object.assign({ id: uid() }, row)), 'Added ' + signed(amount) + ' · ' + row.description);
+      },
+    });
+  }
+  function deleteTx(id) {
+    const t = state.transactions.find((x) => x.id === id); if (!t) return;
+    commit((s) => {
+      if (t.loan && s.loan) s.loan.balance = L.round2(s.loan.balance + t.loan.principal);
+      s.transactions = s.transactions.filter((x) => x.id !== id);
+    }, t.loan ? 'Repayment deleted; its principal is back on the loan balance' : 'Transaction deleted');
+  }
+
+  function billForm(b) {
+    openForm({
+      title: b ? 'Edit bill' : 'Add a bill',
+      fields: [
+        { id: 'name', label: 'Name', value: b ? b.name : '', placeholder: 'e.g. Electricity' },
+        [{ id: 'amount', label: 'Amount', type: 'number', step: '0.01', min: '0', value: b ? b.amount : '' },
+          { id: 'frequency', label: 'How often', type: 'select', value: b ? b.frequency : 'monthly', options: freqOptions() }],
+        [{ id: 'nextDue', label: 'Next due', type: 'date', value: b ? b.nextDue || '' : today() },
+          { id: 'categoryId', label: 'Category', type: 'select', value: b ? b.categoryId || '' : 'utilities', options: catOptions(['spend'], true) }],
+        { id: 'autopay', label: 'Paid automatically (direct debit)', type: 'checkbox', value: b ? b.autopay : false },
+      ],
+      submit: b ? 'Save' : 'Add bill',
+      danger: b ? { label: 'Delete bill', onClick: () => commit((s) => { s.bills = s.bills.filter((x) => x.id !== b.id); }, 'Deleted ' + b.name + '. Past payments stay in Transactions.') } : null,
+      onSubmit: (v) => {
+        if (!v.name) return 'Give the bill a name.';
+        if (!moneyOk(v.amount) || v.amount === 0) return 'Enter an amount above zero.';
+        if (!L.parseDate(v.nextDue)) return 'Pick the next due date.';
+        const row = { name: v.name.slice(0, 60), amount: L.round2(v.amount), frequency: v.frequency, nextDue: v.nextDue, categoryId: v.categoryId || null, autopay: v.autopay };
+        if (b) commit((s) => Object.assign(s.bills.find((x) => x.id === b.id), row), 'Bill updated');
+        else commit((s) => s.bills.push(Object.assign({ id: uid() }, row)), 'Added ' + row.name);
+      },
+    });
+  }
+  function payBill(id) {
+    const b = state.bills.find((x) => x.id === id); if (!b) return;
+    const next = b.frequency === 'once' ? null : L.advance(b.nextDue || today(), b.frequency);
+    commit((s) => {
+      const bill = s.bills.find((x) => x.id === id);
+      s.transactions.push({ id: uid(), date: today(), description: bill.name, amount: -bill.amount, categoryId: bill.categoryId, billId: bill.id });
+      if (bill.frequency === 'once') s.bills = s.bills.filter((x) => x.id !== id); else bill.nextDue = next;
+    }, 'Paid ' + b.name + ' (' + money(b.amount) + ')' + (next ? '. Next due ' + fmtDate(next) : ''));
+  }
+
+  function loanForm() {
+    const l = state.loan; const fresh = !l.enabled;
+    openForm({
+      title: fresh ? 'Set up your home loan' : 'Edit home loan',
+      intro: 'Use the figures from your latest statement. Interest is estimated each repayment period on the balance minus your offset.',
+      fields: [
+        { id: 'name', label: 'Name', value: l.name || 'Home loan' },
+        [{ id: 'balance', label: 'Balance owing now', type: 'number', step: '0.01', min: '0', value: fresh ? '' : l.balance },
+          { id: 'originalBalance', label: 'Original loan amount', type: 'number', step: '0.01', min: '0', value: fresh ? '' : l.originalBalance }],
+        [{ id: 'rate', label: 'Interest rate (% a year)', type: 'number', step: '0.01', min: '0', value: l.rate },
+          { id: 'frequency', label: 'Repayments', type: 'select', value: l.frequency, options: freqOptions(L.LOAN_FREQS) }],
+        [{ id: 'repayment', label: 'Repayment amount', type: 'number', step: '0.01', min: '0', value: fresh ? '' : l.repayment, hint: 'Leave blank to use the minimum for the years left.' },
+          { id: 'years', label: 'Years left on the loan', type: 'number', step: '0.5', min: '0.5', value: 25 }],
+        [{ id: 'offset', label: 'Offset account balance', type: 'number', step: '0.01', min: '0', value: l.offset || 0 },
+          { id: 'nextDue', label: 'Next repayment', type: 'date', value: l.nextDue || L.addDays(today(), 7) }],
+      ],
+      submit: fresh ? 'Save loan' : 'Save',
+      danger: fresh ? null : { label: 'Remove loan', onClick: () => commit((s) => { s.loan.enabled = false; }, 'Home loan removed. Past repayments stay in Transactions.') },
+      onSubmit: (v) => {
+        if (!moneyOk(v.balance) || v.balance === 0) return 'Enter the balance you owe.';
+        if (!Number.isFinite(v.rate) || v.rate < 0 || v.rate > 30) return 'Enter an interest rate between 0 and 30%.';
+        if (!L.parseDate(v.nextDue)) return 'Pick the next repayment date.';
+        let rep = v.repayment;
+        if (!Number.isFinite(rep)) { if (!Number.isFinite(v.years) || v.years <= 0) return 'Enter a repayment amount or the years left.'; rep = L.minRepayment(v.balance, v.rate, v.years, v.frequency); }
+        if (!moneyOk(rep) || rep === 0) return 'Enter a repayment amount above zero.';
+        if (rep <= L.periodInterest(v.balance, v.offset || 0, v.rate, v.frequency)) return 'That repayment doesn’t cover the interest (' + money(L.periodInterest(v.balance, v.offset || 0, v.rate, v.frequency)) + ' a period), so the loan would never shrink.';
+        commit((s) => Object.assign(s.loan, { enabled: true, name: v.name.slice(0, 60) || 'Home loan', balance: L.round2(v.balance), originalBalance: L.round2(Number.isFinite(v.originalBalance) && v.originalBalance >= v.balance ? v.originalBalance : v.balance),
+          rate: v.rate, frequency: v.frequency, repayment: L.round2(rep), offset: L.round2(Number.isFinite(v.offset) ? v.offset : 0), nextDue: v.nextDue, categoryId: s.loan.categoryId || 'loan' }), fresh ? 'Home loan added' : 'Home loan updated');
+      },
+    });
+  }
+  function payLoan() {
+    const l = state.loan; const amt = L.round2(l.repayment + (l.extra || 0)); const p = L.applyRepayment(l, amt);
+    commit((s) => {
+      s.transactions.push({ id: uid(), date: today(), description: 'Home loan repayment', amount: -amt, categoryId: s.loan.categoryId, loan: { interest: p.interest, principal: p.principal } });
+      s.loan.balance = p.balanceAfter; s.loan.nextDue = L.advance(s.loan.nextDue || today(), s.loan.frequency);
+    }, 'Repayment of ' + money(amt) + ' recorded: ' + money(p.principal) + ' off the balance, ' + money(p.interest) + ' interest');
+  }
+
+  function categoryForm(c) {
+    openForm({
+      title: c ? 'Edit category' : 'Add a category',
+      intro: c && c.kind === 'loan' ? 'This category holds your home loan repayments.' : (!c && L.nextSlot(state.categories) === 0 ? 'All 8 chart colours are taken, so this category shows as “Other” in charts.' : null),
+      fields: [
+        { id: 'name', label: 'Name', value: c ? c.name : '' },
+        [{ id: 'kind', label: 'Used for', type: 'select', value: c ? c.kind : 'spend', options: c && c.kind === 'loan' ? [{ value: 'loan', label: 'Home loan' }] : [{ value: 'spend', label: 'Spending' }, { value: 'income', label: 'Income' }] },
+          { id: 'limit', label: 'Monthly budget', type: 'number', step: '1', min: '0', value: c ? c.limit || '' : '', hint: 'Blank means no limit.' }],
+      ],
+      danger: c && c.kind !== 'loan' ? { label: 'Delete', onClick: () => commit((s) => { s.categories = s.categories.filter((x) => x.id !== c.id); for (const t of s.transactions) if (t.categoryId === c.id) t.categoryId = null; for (const b of s.bills) if (b.categoryId === c.id) b.categoryId = null; s.rules = (s.rules || []).filter((x) => x.categoryId !== c.id); }, 'Deleted ' + c.name + '. Its transactions are now uncategorised.') } : null,
+      onSubmit: (v) => {
+        if (!v.name) return 'Give the category a name.';
+        if (state.categories.some((x) => x.name.toLowerCase() === v.name.toLowerCase() && (!c || x.id !== c.id))) return 'There’s already a category with that name.';
+        const limit = Number.isFinite(v.limit) && v.limit > 0 ? L.round2(v.limit) : 0;
+        if (c) commit((s) => Object.assign(s.categories.find((x) => x.id === c.id), { name: v.name.slice(0, 40), kind: c.kind === 'loan' ? 'loan' : v.kind, limit: v.kind === 'spend' ? limit : 0 }), 'Category updated');
+        else commit((s) => s.categories.push({ id: uid(), name: v.name.slice(0, 40), kind: v.kind, limit: v.kind === 'spend' ? limit : 0, slot: v.kind === 'income' ? 0 : L.nextSlot(s.categories) }), 'Added ' + v.name);
+      },
+    });
+  }
+
+  const PERIODS = [{ value: 1, label: 'This month' }, { value: 3, label: 'Last 3 months' }, { value: 6, label: 'Last 6 months' }, { value: 12, label: 'Last 12 months' }];
+  const TYPE_LABELS = { bar: 'Bars', hbar: 'Horizontal bars', line: 'Line', stacked: 'Stacked bars', doughnut: 'Doughnut' };
+  function chartForm(spec) {
+    openForm({
+      title: spec ? 'Edit chart' : 'Add a chart',
+      intro: 'Charts read straight from your transactions, bills and loan, so they update as you go.',
+      fields: [
+        { id: 'source', label: 'Show', type: 'select', value: spec ? spec.source : 'categoryTrend', options: Object.entries(L.CHART_SOURCES).map(([k, s]) => ({ value: k, label: s.label })) },
+        [{ id: 'type', label: 'Chart type', type: 'select', value: spec ? spec.type : 'line', options: [] },
+          { id: 'months', label: 'Period', type: 'select', value: spec ? spec.months : 6, options: PERIODS }],
+        { id: 'title', label: 'Title (optional)', value: spec ? spec.title : '' },
+      ],
+      submit: spec ? 'Save' : 'Add chart',
+      danger: spec ? { label: 'Remove chart', onClick: () => removeChart(spec.id) } : null,
+      onBuild: (inp) => {
+        const sync = () => {
+          const src = L.CHART_SOURCES[inp.source.value]; const cur = inp.type.value || (spec && spec.type);
+          inp.type.replaceChildren(...src.types.map((t) => { const o = el('option', { value: t, text: TYPE_LABELS[t] }); if (t === cur) o.selected = true; return o; }));
+          inp.months.disabled = !src.period;
+        };
+        inp.source.addEventListener('change', sync); sync();
+      },
+      onSubmit: (v) => {
+        const row = { title: v.title.slice(0, 60), source: v.source, type: v.type, months: Number(v.months) || 6 };
+        if (spec) commit((s) => Object.assign(s.charts.find((x) => x.id === spec.id), row), 'Chart updated', { noUndo: true });
+        else commit((s) => s.charts.push(Object.assign({ id: uid() }, row)), 'Chart added to Overview');
+      },
+    });
+  }
+  function removeChart(id) { commit((s) => { s.charts = s.charts.filter((c) => c.id !== id); }, 'Chart removed'); }
+
+  // ---- Charts (Chart.js) ----
+  let live = []; let pending = [];
+  function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+  const slotColor = (slot) => (slot === -1 ? css('--ink-4') : slot ? css('--s' + slot) : css('--s-other'));
+  function alpha(hex, a) { const m = /^#([0-9a-f]{6})$/i.exec(hex); if (!m) return hex; const n = parseInt(m[1], 16); return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; }
+  function chartTitle(spec) {
+    if (spec.title) return spec.title;
+    return L.CHART_SOURCES[spec.source].label;
+  }
+  function chartSub(spec) {
+    const src = L.CHART_SOURCES[spec.source];
+    if (spec.source === 'budgetVsActual') return 'Grey bar is the budget; coloured bar is what’s been spent';
+    if (spec.source === 'superProjection') return 'Dashed lines show returns 2% lower and higher' + (spec.real === false ? '' : ', and ASFA’s comfortable lump sum');
+    if (spec.source === 'superHistory') return '';
+    if (spec.source === 'categoryTrend') return (PERIODS.find((p) => p.value === spec.months) || { label: 'Last ' + spec.months + ' months' }).label + ' · top 5, excluding the home loan';
+    const sub = src.period ? (PERIODS.find((p) => p.value === spec.months) || { label: 'Last ' + spec.months + ' months' }).label : src.label;
+    return sub === chartTitle(spec) ? '' : sub;
+  }
+  function chartCard(spec, opts) {
+    const data = L.chartData(state, spec, today());
+    if (data && spec.source === 'superHistory') data.labels = data.labels.map((d) => L.parseDate(d).toLocaleDateString('en-AU', { month: 'short', year: 'numeric' }));
+    const box = el('div', { class: 'chart-box' });
+    const allZero = !data || data.empty || !data.labels.length || data.series.every((s) => s.values.every((v) => !v));
+    if (allZero) box.append(el('p', { class: 'chart-msg', text: (data && data.empty) || 'Nothing to chart yet. Add some transactions and this fills in.' }));
+    else { const canvas = el('canvas', { role: 'img', 'aria-label': chartTitle(spec) }); box.append(canvas); pending.push({ canvas, spec, data, box }); }
+    const head = el('div', { class: 'card-head' }, el('div', null, el('h3', { text: chartTitle(spec) }), el('div', { class: 'sub', text: chartSub(spec) })),
+      opts && opts.fixed ? null : el('div', { class: 'top-actions' }, el('button', { class: 'btn ghost small', type: 'button', text: 'Edit', onclick: () => chartForm(spec) })));
+    const card = el('section', { class: 'card' }, head, box);
+    if (!allZero) card.append(tableView(data, spec));
+    return card;
+  }
+  function tableView(data, spec) {
+    const isLoan = spec.source === 'loanForecast';
+    const t = el('table', null, el('thead', null, el('tr', null, el('th', { text: isLoan ? 'Year' : data.xTitle || '' }), data.series.map((s) => el('th', { class: 'amt', text: s.name })))),
+      el('tbody', null, data.labels.map((lab, i) => el('tr', null, el('td', { text: lab }), data.series.map((s) => el('td', { class: 'amt', text: s.values[i] == null ? '—' : money(s.values[i], 'whole') }))))));
+    return el('details', { class: 'tableview' }, el('summary', { text: 'Show as a table' }), el('div', { class: 'table-wrap' }, t));
+  }
+  function drawPending() {
+    if (typeof window.Chart === 'undefined') {
+      for (const p of pending) { p.box.replaceChildren(el('p', { class: 'chart-msg', text: 'Charts couldn’t load because the chart library didn’t download. Your data is fine; the tables below each chart still work.' })); }
+      pending = []; return;
+    }
+    const ink2 = css('--ink-2'), ink3 = css('--ink-3'), grid = css('--grid'), surface = css('--surface');
+    Chart.defaults.font.family = css('--font-body') || 'system-ui';
+    Chart.defaults.color = ink2;
+    const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    for (const p of pending) {
+      const { spec, data } = p; const t = spec.type; const isLoan = spec.source === 'loanForecast';
+      const tick = (v) => (Math.abs(v) >= 10000 ? money(v, 'compact') : money(v, 'whole'));
+      const per = data.perPoint ? data.perPoint.map(slotColor) : null;
+      const datasets = data.series.map((s, i) => {
+        const c = slotColor(s.slot);
+        const usePer = per && (data.perPointSeries == null ? true : data.perPointSeries === i);
+        const lc = s.dash && s.slot === -1 ? css('--ink-3') : c;
+        if (t === 'line') return { label: s.name, data: s.values, borderColor: lc, borderDash: s.dash ? [6, 4] : undefined, backgroundColor: data.series.length === 1 || s.fill ? alpha(lc, 0.12) : lc, fill: data.series.length === 1 || s.fill ? 'origin' : false, borderWidth: s.thin ? 1.5 : 2, tension: 0.25, pointRadius: 0, pointHoverRadius: 5, pointHitRadius: 12, pointBackgroundColor: c, pointBorderColor: surface, pointBorderWidth: 2, spanGaps: false };
+        if (t === 'doughnut') return { label: s.name, data: s.values, backgroundColor: per || c, borderColor: surface, borderWidth: 2, hoverOffset: 4 };
+        return { label: s.name, data: s.values, backgroundColor: usePer ? per : c, borderRadius: 4, borderSkipped: 'start', borderColor: surface, borderWidth: t === 'stacked' ? { top: 2 } : 0, maxBarThickness: t === 'hbar' ? 18 : 30, categoryPercentage: 0.72, barPercentage: 0.9 };
+      });
+      const multi = data.series.length > 1;
+      const options = {
+        responsive: true, maintainAspectRatio: false, animation: reduce ? false : { duration: 350 },
+        interaction: t === 'doughnut' ? { mode: 'nearest', intersect: true } : { mode: 'index', intersect: false, axis: t === 'hbar' ? 'y' : 'x' },
+        plugins: {
+          legend: { display: t === 'doughnut' || (multi && spec.source !== 'budgetVsActual'), position: t === 'doughnut' ? 'right' : 'bottom', labels: { color: ink2, boxWidth: 9, boxHeight: 9, usePointStyle: true, pointStyle: 'rectRounded', padding: 14 } },
+          tooltip: { backgroundColor: css('--ink'), titleColor: surface, bodyColor: surface, padding: 10, cornerRadius: 8, boxPadding: 4,
+            callbacks: { label: (ctx) => ' ' + (t === 'doughnut' ? ctx.label : ctx.dataset.label) + ': ' + money(ctx.parsed && typeof ctx.parsed === 'object' ? (t === 'hbar' ? ctx.parsed.x : ctx.parsed.y) : ctx.parsed) } },
+        },
+      };
+      if (t !== 'doughnut') {
+        const valueAxis = { beginAtZero: true, grid: { color: grid, drawTicks: false }, border: { display: false }, ticks: { color: ink3, padding: 6, maxTicksLimit: 5, callback: tick } };
+        const catAxis = { grid: { display: false }, border: { color: grid }, ticks: { color: ink3, autoSkip: true, maxRotation: 0, maxTicksLimit: isLoan ? 8 : 12 } };
+        if (data.xTitle) catAxis.title = { display: true, text: data.xTitle, color: ink3 };
+        if (t === 'stacked') { valueAxis.stacked = true; catAxis.stacked = true; }
+        options.scales = t === 'hbar' ? { x: valueAxis, y: Object.assign(catAxis, { ticks: Object.assign(catAxis.ticks, { color: ink2 }) }) } : { x: catAxis, y: valueAxis };
+        if (t === 'hbar') options.indexAxis = 'y';
+      } else options.cutout = '62%';
+      try { live.push(new Chart(p.canvas, { type: t === 'doughnut' ? 'doughnut' : t === 'line' ? 'line' : 'bar', data: { labels: data.labels, datasets }, options })); }
+      catch (e) { p.box.replaceChildren(el('p', { class: 'chart-msg', text: 'This chart couldn’t be drawn. Try the table view below.' })); }
+    }
+    pending = [];
+  }
+  function destroyCharts() { for (const c of live) { try { c.destroy(); } catch (e) { /* ignore */ } } live = []; pending = []; }
+
+  // ---- Shared widget pieces ----
+  function card(title, sub, action, ...body) {
+    return el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('div', null, el('h2', { text: title }), sub ? el('div', { class: 'sub', text: sub }) : null), action || null), ...body);
+  }
+  function goto(page) { if (location.hash !== '#' + page) location.hash = page; else render(); }
+  function filterTx(month, catId) { ui.txMonth = month || 'all'; ui.txCat = catId || 'all'; ui.txSearch = ''; goto('transactions'); }
+  const btn = (text, onclick, cls) => el('button', { type: 'button', class: 'btn ' + (cls || ''), text, onclick });
+
+  function tiles(s) {
+    const mk = L.monthKey(today());
+    const tile = (label, value, note, onclick, cls) => el(onclick ? 'button' : 'div', { class: 'tile', type: onclick ? 'button' : null, onclick },
+      el('span', { class: 'label', text: label }), el('span', { class: 'value ' + (cls || ''), text: value }), el('span', { class: 'note', text: note }));
+    return el('div', { class: 'tiles' },
+      tile('Money in this month', money(s.moneyIn, 'whole'), s.income ? 'Target ' + money(s.income, 'whole') + ' a month' : 'Set an income target in Preferences', () => filterTx(mk, 'all')),
+      tile('Money out this month', money(s.moneyOut, 'whole'), 'Bills, loan and spending', () => filterTx(mk, 'all')),
+      tile('Left over this month', (s.net < 0 ? '−' : '') + money(Math.abs(s.net), 'whole'), s.net >= 0 ? 'Ahead so far' : 'Spent more than came in', null, s.net >= 0 ? 'pos' : 'neg'),
+      tile('Due in the next ' + L.SOON_DAYS + ' days', money(s.soonTotal, 'whole'), s.soonCount + (s.soonCount === 1 ? ' payment' : ' payments') + ' incl. loan', () => goto('bills')));
+  }
+
+  function upcomingRows(limit) {
+    const list = L.upcomingBills(state.bills, state.loan, today());
+    const shown = limit ? list.slice(0, limit) : list;
+    if (!shown.length) return { node: el('div', { class: 'empty' }, el('p', { text: 'Nothing due in the next ' + L.UPCOMING_DAYS + ' days.' }), btn('Add a bill', () => billForm())), count: 0 };
+    return { count: list.length, node: el('div', { class: 'rows' }, shown.map((u) => {
+      const d = L.parseDate(u.date);
+      const paid = u.first ? btn(u.loan ? 'Record' : 'Paid', () => (u.loan ? payLoan() : payBill(u.billId)), 'small row-btn') : el('span', { class: 'row-btn' });
+      return el('div', { class: 'row' },
+        el('div', { class: 'datebox' + (u.overdue ? ' overdue' : '') }, el('b', { text: d.getDate() }), el('span', { text: d.toLocaleDateString('en-AU', { month: 'short' }) })),
+        el('div', { style: 'min-width:0' }, el('div', { class: 'name', text: u.name }), el('div', { class: 'meta' }, el('span', { class: u.overdue ? 'neg' : '', text: relDays(u.date) }), u.autopay ? ' · Direct debit' : '', u.loan ? ' · Home loan' : '')),
+        el('div', { class: 'amt', text: money(u.amount) }), paid);
+    })) };
+  }
+  function widgetBills() {
+    const r = upcomingRows(6);
+    return card('Upcoming bills', 'Next ' + L.UPCOMING_DAYS + ' days, including loan repayments', btn('Add', () => billForm(), 'small ghost'), r.node,
+      el('div', { class: 'card-foot' }, el('span', { text: 'Bills cost about ' + money(L.billsMonthlyTotal(state.bills), 'whole') + ' a month' }), el('button', { class: 'linkbtn', type: 'button', text: r.count > 6 ? 'See all ' + r.count : 'Manage bills', onclick: () => goto('bills') })));
+  }
+
+  function loanFacts(l, extra) {
+    const p = L.projectLoan(l, extra);
+    const base = L.projectLoan(l, 0);
+    const interestNow = L.periodInterest(l.balance, l.offset, l.rate, l.frequency);
+    const interestNoOffset = L.periodInterest(l.balance, 0, l.rate, l.frequency);
+    return { p, base, interestNow, offsetSaves: interestNoOffset - interestNow };
+  }
+  function widgetLoan() {
+    const l = state.loan;
+    if (!l.enabled) return card('Home loan', null, null, el('div', { class: 'empty' }, el('p', { text: 'Add your loan to track the balance, repayments and payoff date.' }), btn('Set up home loan', loanForm, 'primary')));
+    const f = loanFacts(l); const paidPct = l.originalBalance > 0 ? Math.max(0, Math.min(1, 1 - l.balance / l.originalBalance)) : 0;
+    return card(l.name, l.rate + '% · ' + L.FREQS[l.frequency].label.toLowerCase() + ' repayments', btn('Record repayment', payLoan, 'small'),
+      el('div', null, el('div', { class: 'big', text: money(l.balance, 'whole') }), el('div', { class: 'muted small', text: 'owing · ' + Math.round(paidPct * 100) + '% of ' + money(l.originalBalance, 'whole') + ' paid off' })),
+      el('div', { class: 'meter', role: 'img', 'aria-label': Math.round(paidPct * 100) + '% paid off' }, el('i', { style: 'width:' + (paidPct * 100).toFixed(1) + '%' })),
+      el('div', { class: 'kv' },
+        el('div', null, el('span', { class: 'k', text: 'Next repayment' }), el('span', { class: 'v', text: money(l.repayment + (l.extra || 0)) + ' · ' + fmtDate(l.nextDue) })),
+        el('div', null, el('span', { class: 'k', text: 'Paid off by' }), el('span', { class: 'v', text: f.p.paysOff ? fmtDate(f.p.payoffDate, true).replace(/^\d+ /, '') : 'Never at this rate' })),
+        el('div', null, el('span', { class: 'k', text: 'Interest still to pay' }), el('span', { class: 'v', text: f.p.paysOff ? money(f.p.totalInterest, 'whole') : '—' })),
+        el('div', null, el('span', { class: 'k', text: 'Offset saves you' }), el('span', { class: 'v', text: money(f.offsetSaves) + ' a repayment' }))),
+      el('div', { class: 'card-foot' }, el('span', { text: 'Time left: ' + duration(f.p.periods, l.frequency) }), el('button', { class: 'linkbtn', type: 'button', text: 'Try extra repayments', onclick: () => goto('loan') })));
+  }
+
+  function budgetRows(withEdit) {
+    const mb = L.monthBounds(today(), 0); const spent = L.spendByCategory(state.transactions, mb.from, mb.to);
+    const cs = state.categories.filter((c) => c.kind === 'spend' && (c.limit > 0 || spent[c.id]));
+    cs.sort((a, b) => (b.limit > 0) - (a.limit > 0) || (spent[b.id] || 0) - (spent[a.id] || 0));
+    if (!cs.length) return el('div', { class: 'empty' }, el('p', { text: 'No spending this month yet.' }));
+    return el('div', { class: 'rows' }, cs.map((c) => {
+      const s = spent[c.id] || 0; const st = L.budgetStatus(s, c.limit);
+      const pill = st === 'over' ? el('span', { class: 'pill over', text: '▲ Over by ' + money(s - c.limit, 'whole') })
+        : st === 'close' ? el('span', { class: 'pill close', text: '● ' + money(c.limit - s, 'whole') + ' left' })
+          : st === 'ok' ? el('span', { class: 'pill ok', text: '✓ ' + money(c.limit - s, 'whole') + ' left' }) : el('span', { class: 'pill', text: 'No limit' });
+      return el('div', { class: 'budget-row', role: 'button', tabindex: '0', title: 'See ' + c.name + ' transactions this month', onclick: () => (withEdit ? categoryForm(c) : filterTx(L.monthKey(today()), c.id)), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } },
+        el('div', { class: 'budget-top' }, el('span', { class: 'name' }, catDot(c.id), c.name), el('span', { class: 'amt small' }, el('b', { text: money(s, 'whole') }), c.limit ? el('span', { class: 'muted', text: ' of ' + money(c.limit, 'whole') }) : null)),
+        c.limit ? el('div', { class: 'budget-top' }, el('div', { class: 'meter ' + st, style: 'flex:1' }, el('i', { style: 'width:' + Math.min(100, (s / c.limit) * 100).toFixed(1) + '%' })), pill) : el('div', { class: 'budget-top' }, el('span', { class: 'muted small', text: 'Spent this month' }), pill));
+    }));
+  }
+  function widgetSpending() {
+    const mb = L.monthBounds(today(), 0); const left = L.daysBetween(today(), mb.to);
+    return card('Spending this month', left + (left === 1 ? ' day' : ' days') + ' to go · tap a category to see its transactions', btn('Budgets', () => goto('spending'), 'small ghost'), budgetRows(false));
+  }
+  function txRow(t) {
+    return el('div', { class: 'row click', role: 'button', tabindex: '0', onclick: () => txForm(t), onkeydown: (e) => { if (e.key === 'Enter') txForm(t); } },
+      catDot(t.categoryId),
+      el('div', { style: 'min-width:0' }, el('div', { class: 'name', text: t.description }), el('div', { class: 'meta', text: fmtDate(t.date) + ' · ' + (cat(t.categoryId) || { name: 'Uncategorised' }).name })),
+      el('div', { class: 'amt ' + (t.amount >= 0 ? 'pos' : ''), text: signed(t.amount) }), el('span'));
+  }
+  function widgetRecent() {
+    const list = state.transactions.slice(0, 6);
+    return card('Recent transactions', state.transactions.length + ' in total', btn('Add', () => txForm(), 'small ghost'),
+      list.length ? el('div', { class: 'rows' }, list.map(txRow)) : el('div', { class: 'empty' }, el('p', { text: 'No transactions yet.' }), btn('Add your first', () => txForm(), 'primary')),
+      el('div', { class: 'card-foot' }, el('span'), el('button', { class: 'linkbtn', type: 'button', text: 'All transactions', onclick: () => filterTx('all', 'all') })));
+  }
+
+  // ---- Pages ----
+  function pageOverview() {
+    const s = L.summary(state, today());
+    return el('div', { class: 'stack' }, tiles(s),
+      el('div', { class: 'grid' }, widgetBills(), widgetLoan(), widgetSpending(), widgetRecent(), widgetSuper()),
+      el('div', { class: 'section-head' }, el('div', null, el('h2', { text: 'Your charts' }), el('p', { class: 'muted small', text: 'Build any chart from your ledger. Use Edit on a chart to change or remove it.' })), btn('+ Add chart', () => chartForm(), 'primary')),
+      state.charts.length ? el('div', { class: 'charts' }, state.charts.map((c) => chartCard(c))) : el('div', { class: 'card' }, el('div', { class: 'empty' }, el('p', { text: 'No charts yet.' }), btn('Add a chart', () => chartForm(), 'primary'))));
+  }
+
+  function filteredTx() {
+    const q = ui.txSearch.toLowerCase();
+    return state.transactions.filter((t) => (ui.txMonth === 'all' || L.monthKey(t.date) === ui.txMonth) && (ui.txCat === 'all' || (ui.txCat === 'none' ? !t.categoryId : t.categoryId === ui.txCat)) && (!q || t.description.toLowerCase().includes(q)));
+  }
+  function pageTransactions() {
+    const months = [...new Set(state.transactions.map((t) => L.monthKey(t.date)))].sort().reverse();
+    if (ui.txMonth !== 'all' && !months.includes(ui.txMonth)) months.unshift(ui.txMonth);
+    const monthSel = el('select', { id: 'txMonth', 'aria-label': 'Month', onchange: (e) => { ui.txMonth = e.target.value; updateTable(); } },
+      el('option', { value: 'all', text: 'All months' }), months.map((m) => el('option', { value: m, text: L.parseDate(m + '-01').toLocaleDateString('en-AU', { month: 'long', year: 'numeric' }) })));
+    monthSel.value = ui.txMonth;
+    const catSel = el('select', { id: 'txCat', 'aria-label': 'Category', onchange: (e) => { ui.txCat = e.target.value; updateTable(); } },
+      el('option', { value: 'all', text: 'All categories' }), state.categories.map((c) => el('option', { value: c.id, text: c.name })), el('option', { value: 'none', text: 'Uncategorised' }));
+    catSel.value = ui.txCat;
+    const search = el('input', { id: 'txSearch', type: 'search', placeholder: 'Search descriptions', value: ui.txSearch, 'aria-label': 'Search descriptions', oninput: (e) => { ui.txSearch = e.target.value; updateTable(); } });
+    const sumLine = el('p', { class: 'muted small' }); const host = el('div', { class: 'table-wrap' });
+    function updateTable() {
+      const rows = filteredTx(); let tin = 0, tout = 0; for (const t of rows) { if (t.amount >= 0) tin += t.amount; else tout -= t.amount; }
+      sumLine.textContent = rows.length + (rows.length === 1 ? ' transaction' : ' transactions') + ' · in ' + money(tin) + ' · out ' + money(tout) + ' · net ' + signed(L.round2(tin - tout));
+      if (!rows.length) { host.replaceChildren(el('div', { class: 'empty' }, el('p', { text: state.transactions.length ? 'No transactions match these filters.' : 'No transactions yet.' }))); return; }
+      host.replaceChildren(el('table', null,
+        el('thead', null, el('tr', null, el('th', { text: 'Date' }), el('th', { text: 'Description' }), el('th', { text: 'Category' }), el('th', { class: 'amt', text: 'Amount' }))),
+        el('tbody', null, rows.slice(0, TABLE_ROWS).map((t) => el('tr', { class: 'click', tabindex: '0', onclick: () => txForm(t), onkeydown: (e) => { if (e.key === 'Enter') txForm(t); } },
+          el('td', { class: 'num', text: fmtDate(t.date, true) }), el('td', null, t.description, t.billId ? el('span', { class: 'pill auto', style: 'margin-left:8px', text: 'Bill' }) : null, t.loan ? el('span', { class: 'pill auto', style: 'margin-left:8px', text: money(t.loan.principal, 'whole') + ' principal' }) : null),
+          el('td', null, catLabel(t.categoryId)), el('td', { class: 'amt ' + (t.amount >= 0 ? 'pos' : ''), text: signed(t.amount) }))))));
+      if (rows.length > TABLE_ROWS) host.append(el('p', { class: 'muted small', style: 'padding:10px', text: 'Showing the latest ' + TABLE_ROWS + '. Narrow the filters to see older ones.' }));
+    }
+    updateTable();
+    return el('div', { class: 'stack' }, el('section', { class: 'card' },
+      el('div', { class: 'filters' }, monthSel, catSel, search, btn('Clear filters', () => { ui.txMonth = 'all'; ui.txCat = 'all'; ui.txSearch = ''; render(); }, 'ghost small'), btn('Import CSV…', () => goto('import'), 'small primary')),
+      sumLine, host,
+      el('div', { class: 'card-foot' }, el('span', { text: 'Tip: click a row to edit or delete it.' }), el('span', { class: 'top-actions' }, btn('Copy as CSV', copyCSV, 'small'), btn('Download CSV', () => saveFile('budget-transactions-' + today() + '.csv', L.toCSV(state)), 'small')))), rulesCard(true));
+  }
+
+  function pageBills() {
+    const u = L.upcomingBills(state.bills, state.loan, today());
+    const next30 = L.round2(u.reduce((s, x) => s + x.amount, 0));
+    const bills = state.bills.slice().sort((a, b) => String(a.nextDue || '9').localeCompare(String(b.nextDue || '9')));
+    const table = bills.length ? el('div', { class: 'table-wrap' }, el('table', null,
+      el('thead', null, el('tr', null, ['Bill', 'Category', 'How often', 'Next due'].map((h) => el('th', { text: h })), el('th', { class: 'amt', text: 'Amount' }), el('th', { class: 'amt', text: 'Per month' }), el('th'))),
+      el('tbody', null, bills.map((b) => el('tr', { class: 'click', onclick: (e) => { if (!e.target.closest('button')) billForm(b); } },
+        el('td', null, el('b', { text: b.name }), b.autopay ? el('span', { class: 'pill auto', style: 'margin-left:8px', text: 'Direct debit' }) : null),
+        el('td', null, catLabel(b.categoryId)), el('td', { text: L.FREQS[b.frequency].label }),
+        el('td', null, b.nextDue ? fmtDate(b.nextDue) : '—', b.nextDue ? el('div', { class: 'small ' + (b.nextDue < today() ? 'neg' : 'muted'), text: relDays(b.nextDue) }) : null),
+        el('td', { class: 'amt', text: money(b.amount) }), el('td', { class: 'amt muted', text: money(L.monthlyEquivalent(b.amount, b.frequency)) }),
+        el('td', { class: 'amt' }, btn('Mark paid', () => payBill(b.id), 'small'))))))) : el('div', { class: 'empty' }, el('p', { text: 'No bills yet. Add rent, power, phone, insurance, subscriptions…' }), btn('Add a bill', () => billForm(), 'primary'));
+    return el('div', { class: 'stack' },
+      el('div', { class: 'tiles' },
+        el('div', { class: 'tile' }, el('span', { class: 'label', text: 'Bills per month (average)' }), el('span', { class: 'value', text: money(L.billsMonthlyTotal(state.bills), 'whole') }), el('span', { class: 'note', text: state.bills.length + ' bills' })),
+        el('div', { class: 'tile' }, el('span', { class: 'label', text: 'Due in the next 30 days' }), el('span', { class: 'value', text: money(next30, 'whole') }), el('span', { class: 'note', text: u.length + ' payments incl. loan' })),
+        el('div', { class: 'tile' }, el('span', { class: 'label', text: 'Overdue' }), el('span', { class: 'value ' + (u.some((x) => x.overdue) ? 'neg' : ''), text: String(u.filter((x) => x.overdue && x.first).length) }), el('span', { class: 'note', text: 'Mark them paid once they’re done' })),
+        el('div', { class: 'tile' }, el('span', { class: 'label', text: 'On direct debit' }), el('span', { class: 'value', text: String(state.bills.filter((b) => b.autopay).length) }), el('span', { class: 'note', text: 'Still marked paid by you, so you can check them' }))),
+      card('All bills', 'Click a bill to edit it', btn('+ Add bill', () => billForm(), 'primary small'), table),
+      el('div', { class: 'grid' }, card('Calendar, next 30 days', null, null, upcomingRows(0).node), chartCard({ id: 'fixed-bills', title: 'What your bills cost each month', source: 'billsByCategory', type: 'hbar', months: 0 }, { fixed: true })));
+  }
+
+  // ---- House photo: read on this computer, shrunk, stored in the data as a JPEG ----
+  function readPhoto(file) {
+    if (!file) return;
+    if (!/^image\//.test(file.type || '')) { toast('That isn’t a picture. Choose a JPG, PNG or WebP photo.'); return; }
+    if (file.size > PHOTO_MAX_INPUT_BYTES) { toast('That picture is over 30 MB. Choose a smaller one.'); return; }
+    const url = URL.createObjectURL(file); const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, PHOTO_MAX_W / img.naturalWidth, PHOTO_MAX_H / img.naturalHeight);
+        const w = Math.max(1, Math.round(img.naturalWidth * scale)), h = Math.max(1, Math.round(img.naturalHeight * scale));
+        const c = document.createElement('canvas'); c.width = w; c.height = h;
+        const ctx = c.getContext('2d'); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h); ctx.drawImage(img, 0, 0, w, h);
+        let data = c.toDataURL('image/jpeg', PHOTO_QUALITY);
+        if (data.length > L.PHOTO_MAX_CHARS) data = c.toDataURL('image/jpeg', 0.6);
+        if (!L.validPhoto(data)) { toast('That picture couldn’t be used. Try a JPG or PNG.'); return; }
+        const had = !!state.loan.photo;
+        commit((s) => { s.loan.photo = data; }, had ? 'House photo changed' : 'House photo added');
+      } catch (e) { toast('That picture couldn’t be used. Try a JPG or PNG.'); }
+      finally { URL.revokeObjectURL(url); }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); toast('That picture couldn’t be opened. iPhone HEIC photos don’t work here, so save it as a JPG first.'); };
+    img.src = url;
+  }
+  function houseHero(l) {
+    const input = el('input', { id: 'housePhotoInput', type: 'file', accept: 'image/jpeg,image/png,image/webp,image/*', style: 'display:none', onchange: (e) => { readPhoto(e.target.files && e.target.files[0]); e.target.value = ''; } });
+    const pick = () => input.click();
+    const paidPct = l.originalBalance > 0 ? Math.max(0, Math.min(1, 1 - l.balance / l.originalBalance)) : 0;
+    let box;
+    if (l.photo) {
+      box = el('section', { class: 'house', 'aria-label': 'Your home' },
+        el('img', { src: l.photo, alt: 'Photo of your home' }),
+        el('div', { class: 'house-actions' }, btn('Change photo', pick, 'small'), btn('Remove', () => commit((s) => { s.loan.photo = null; }, 'House photo removed'), 'small')),
+        el('div', { class: 'house-overlay' },
+          el('div', null, el('h2', { text: l.name }), el('p', { text: money(l.balance, 'whole') + ' owing · ' + Math.round(paidPct * 100) + '% paid off' }))),
+        input);
+    } else {
+      box = el('section', { class: 'house-empty', 'aria-label': 'Add a photo of your home' },
+        el('svg', null),
+        el('b', { text: 'Add a photo of your home' }),
+        el('p', { class: 'muted small', text: 'Drag a picture here or choose one. It stays on this computer, shrunk to keep your data file small.' }),
+        btn('Choose photo…', pick, 'primary small'), input);
+      box.firstChild.replaceWith(houseIcon());
+    }
+    for (const t of ['dragenter', 'dragover']) box.addEventListener(t, (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) { e.preventDefault(); box.classList.add('dragging'); } });
+    box.addEventListener('dragleave', (e) => { if (!box.contains(e.relatedTarget)) box.classList.remove('dragging'); });
+    box.addEventListener('drop', (e) => { e.preventDefault(); box.classList.remove('dragging'); readPhoto(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]); });
+    return box;
+  }
+  function houseIcon() {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', '0 0 48 48'); svg.setAttribute('width', '44'); svg.setAttribute('height', '44'); svg.setAttribute('aria-hidden', 'true');
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', 'M6 22 24 7l18 15M11 18v22h10V29h6v11h10V18');
+    p.setAttribute('fill', 'none'); p.setAttribute('stroke', 'currentColor'); p.setAttribute('stroke-width', '2.5'); p.setAttribute('stroke-linecap', 'round'); p.setAttribute('stroke-linejoin', 'round');
+    svg.append(p); return svg;
+  }
+
+  function pageLoan() {
+    const l = state.loan;
+    if (!l.enabled) return el('div', { class: 'stack' }, card('No home loan yet', null, null, el('div', { class: 'empty' }, el('p', { text: 'Add your loan to see its payoff date, how much interest is left, and what extra repayments would save.' }), btn('Set up home loan', loanForm, 'primary'))));
+    const base = L.projectLoan(l, 0);
+    const out = { date: el('span', { class: 'v' }), left: el('span', { class: 'v' }), interest: el('span', { class: 'v' }), saved: el('span', { class: 'v' }), sooner: el('span', { class: 'v' }) };
+    const specLine = { id: 'fixed-loan', title: 'Balance forecast', source: 'loanForecast', type: 'line', months: 0 };
+    const range = el('input', { id: 'extraRange', type: 'range', min: '0', max: '3000', step: '25', value: String(Math.min(3000, l.extra || 0)), 'aria-label': 'Extra repayment per period' });
+    const numIn = el('input', { id: 'extraNum', type: 'number', min: '0', step: '25', value: String(l.extra || 0), inputmode: 'decimal', 'aria-label': 'Extra repayment amount' });
+    function show(extra) {
+      const p = L.projectLoan(l, extra);
+      out.date.textContent = p.paysOff ? fmtDate(p.payoffDate, true) : 'Never at this rate';
+      out.left.textContent = duration(p.periods, l.frequency);
+      out.interest.textContent = p.paysOff ? money(p.totalInterest, 'whole') : '—';
+      out.saved.textContent = p.paysOff && base.paysOff ? money(Math.max(0, base.totalInterest - p.totalInterest), 'whole') : '—';
+      out.sooner.textContent = p.paysOff && base.paysOff ? (base.periods - p.periods > 0 ? duration(base.periods - p.periods, l.frequency) + ' sooner' : 'No change') : '—';
+    }
+    let previewChart = null;
+    function preview(extra) {
+      show(extra);
+      const chart = live.find((c) => c.canvas && c.canvas.closest('#loanChart'));
+      if (!chart) return;
+      const tmp = Object.assign({}, state, { loan: Object.assign({}, l, { extra }) });
+      const d = L.chartData(tmp, specLine, today()); if (!d || !d.series.length) return;
+      chart.data.labels = d.labels;
+      const colors = [slotColor(1), slotColor(3)];
+      chart.data.datasets = d.series.map((s, i) => ({ label: s.name, data: s.values, borderColor: colors[i], backgroundColor: d.series.length === 1 ? alpha(colors[i], 0.12) : colors[i], fill: d.series.length === 1 ? 'origin' : false, borderWidth: 2, tension: 0.25, pointRadius: 0, pointHoverRadius: 5, pointHitRadius: 12 }));
+      chart.options.plugins.legend.display = d.series.length > 1; chart.update('none'); previewChart = chart;
+    }
+    const setExtra = (v) => { const n = Math.max(0, Math.min(1e6, L.round2(Number(v) || 0))); if (n !== (l.extra || 0)) commit((s) => { s.loan.extra = n; }, n ? 'Extra repayment set to ' + money(n) + ' a ' + (l.frequency === 'monthly' ? 'month' : l.frequency === 'weekly' ? 'week' : 'fortnight') : 'Extra repayment removed'); };
+    range.addEventListener('input', () => { numIn.value = range.value; preview(Number(range.value)); });
+    range.addEventListener('change', () => setExtra(range.value));
+    numIn.addEventListener('input', () => { range.value = numIn.value; preview(Number(numIn.value) || 0); });
+    numIn.addEventListener('change', () => setExtra(numIn.value));
+    show(l.extra || 0);
+    const history = state.transactions.filter((t) => t.loan).slice(0, 26);
+    const chartCardEl = chartCard(specLine, { fixed: true }); chartCardEl.id = 'loanChart';
+    void previewChart;
+    return el('div', { class: 'stack' },
+      houseHero(l),
+      el('div', { class: 'tiles' },
+        el('div', { class: 'tile' }, el('span', { class: 'label', text: 'Balance owing' }), el('span', { class: 'value', text: money(l.balance, 'whole') }), el('span', { class: 'note', text: 'Started at ' + money(l.originalBalance, 'whole') })),
+        el('div', { class: 'tile' }, el('span', { class: 'label', text: 'Interest rate' }), el('span', { class: 'value', text: l.rate + '%' }), el('span', { class: 'note', text: money(L.periodInterest(l.balance, l.offset, l.rate, l.frequency)) + ' interest this period' })),
+        el('div', { class: 'tile' }, el('span', { class: 'label', text: L.FREQS[l.frequency].label + ' repayment' }), el('span', { class: 'value', text: money(l.repayment, 'whole') }), el('span', { class: 'note', text: 'Next on ' + fmtDate(l.nextDue) })),
+        el('div', { class: 'tile' }, el('span', { class: 'label', text: 'Offset account' }), el('span', { class: 'value', text: money(l.offset, 'whole') }), el('span', { class: 'note', text: 'Interest is charged on ' + money(Math.max(0, l.balance - l.offset), 'whole') }))),
+      el('div', { class: 'grid' },
+        card('What if you paid extra?', 'Drag to try an amount on top of each repayment. It’s saved when you let go.', el('span', { class: 'top-actions' }, btn('Edit loan', loanForm, 'small ghost'), btn('Record repayment', payLoan, 'small')),
+          el('div', { class: 'slider-row' }, range, numIn),
+          el('div', { class: 'kv' },
+            el('div', null, el('span', { class: 'k', text: 'Paid off by' }), out.date), el('div', null, el('span', { class: 'k', text: 'Time left' }), out.left),
+            el('div', null, el('span', { class: 'k', text: 'Interest still to pay' }), out.interest), el('div', null, el('span', { class: 'k', text: 'Interest saved vs minimum' }), out.saved),
+            el('div', null, el('span', { class: 'k', text: 'Finished' }), out.sooner), el('div', null, el('span', { class: 'k', text: 'Minimum repayments finish' }), el('span', { class: 'v', text: base.paysOff ? fmtDate(base.payoffDate, true) : 'Never' }))),
+          el('p', { class: 'muted small', text: 'Estimates assume today’s rate and offset balance stay the same.' })),
+        chartCardEl),
+      card('Repayment history', 'Recorded repayments, newest first', null, history.length ? el('div', { class: 'table-wrap' }, el('table', null,
+        el('thead', null, el('tr', null, el('th', { text: 'Date' }), el('th', { class: 'amt', text: 'Paid' }), el('th', { class: 'amt', text: 'Principal' }), el('th', { class: 'amt', text: 'Interest' }))),
+        el('tbody', null, history.map((t) => el('tr', null, el('td', { text: fmtDate(t.date, true) }), el('td', { class: 'amt', text: money(-t.amount) }), el('td', { class: 'amt', text: money(t.loan.principal) }), el('td', { class: 'amt muted', text: money(t.loan.interest) }))))))
+        : el('div', { class: 'empty' }, el('p', { text: 'No repayments recorded yet. Use Record repayment when one goes out.' }))));
+  }
+
+  // ---- CSV import ----
+  const IMPORT_MAX_BYTES_CSV = 5 * 1024 * 1024;  // bank exports are small; refuse anything bigger than this
+  const IMPORT_SHOW_ROWS = 400;                  // rows shown at once on the review screen
+  let imp = null;  // { fileName, rows, map, items, errors, prep, filter, rules: Map(pattern → rule), showAll }
+  const SOURCE_LABEL = { rule: 'Your rule', bill: 'Bill', history: 'Seen before', keyword: 'Guess', group: 'Same shop', manual: 'You chose', none: 'Needs a category' };
+  function startImport(file) {
+    if (!file) return;
+    if (file.size > IMPORT_MAX_BYTES_CSV) { toast('That file is over 5 MB. Export a shorter date range from your bank.'); return; }
+    if (!/\.(csv|txt|tsv)$/i.test(file.name || '') && !/csv|text/.test(file.type || '')) { toast('Choose a .csv file exported from your bank.'); return; }
+    const r = new FileReader();
+    r.onload = () => {
+      const rows = L.parseCSV(String(r.result || ''));
+      if (rows.length < 1) { toast('That file has no rows in it.'); return; }
+      imp = { fileName: file.name || 'bank.csv', rows, map: L.guessMapping(rows), filter: 'all', rules: new Map(), showAll: false };
+      rebuildImport(); goto('import');
+    };
+    r.onerror = () => toast('That file couldn’t be opened.');
+    r.readAsText(file);
+  }
+  function rebuildImport() {
+    const keep = new Map((imp.prep || []).filter((p) => p.manual || p.source === 'group' || p.include === p.duplicate).map((p) => [p.line, p]));
+    const res = L.rowsToItems(imp.rows, imp.map); imp.items = res.items; imp.errors = res.errors;
+    imp.prep = L.prepareImport(state, imp.items);
+    for (const p of imp.prep) { const k = keep.get(p.line); if (k && k.description === p.description) { p.categoryId = k.categoryId; p.source = k.source; p.why = k.why; p.manual = k.manual; p.include = k.include; } }
+  }
+  function importPick() {
+    const input = el('input', { id: 'csvInput', type: 'file', accept: '.csv,.txt,.tsv,text/csv', style: 'display:none', onchange: (e) => { startImport(e.target.files && e.target.files[0]); e.target.value = ''; } });
+    return { input, open: () => input.click() };
+  }
+  function setRowCategory(row, catId) {
+    row.categoryId = catId || null; row.manual = true; row.source = catId ? 'manual' : 'none'; row.why = catId ? 'You chose this' : 'Not sure';
+    let others = 0;
+    if (catId && row.merchant) for (const p of imp.prep) if (p !== row && !p.manual && p.merchant === row.merchant && p.categoryId !== catId) { p.categoryId = catId; p.source = 'group'; p.why = 'Same shop as a row you changed'; others++; }
+    const pattern = L.rulePatternFor(row.description);
+    if (pattern && catId) { const ex = imp.rules.get(pattern); imp.rules.set(pattern, { pattern, edit: ex ? ex.edit : pattern, categoryId: catId, remember: ex ? ex.remember : true, example: row.description }); }
+    else if (pattern) imp.rules.delete(pattern);
+    return others;
+  }
+  function pageImport() {
+    const pick = importPick();
+    if (!imp) {
+      const zone = el('section', { class: 'house-empty', 'aria-label': 'Choose a bank CSV file' },
+        el('b', { text: 'Import transactions from your bank' }),
+        el('p', { class: 'muted small', text: 'In your internet banking, export transactions as CSV (Excel/CSV format), then choose or drag the file here. It’s read on this computer and isn’t sent anywhere.' }),
+        btn('Choose CSV file…', pick.open, 'primary'), pick.input);
+      for (const t of ['dragenter', 'dragover']) zone.addEventListener(t, (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) { e.preventDefault(); zone.classList.add('dragging'); } });
+      zone.addEventListener('dragleave', (e) => { if (!zone.contains(e.relatedTarget)) zone.classList.remove('dragging'); });
+      zone.addEventListener('drop', (e) => { e.preventDefault(); zone.classList.remove('dragging'); startImport(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]); });
+      return el('div', { class: 'stack' }, zone, rulesCard(true));
+    }
+    const prep = imp.prep; const inc = prep.filter((p) => p.include);
+    const needs = prep.filter((p) => p.include && !p.categoryId).length; const dups = prep.filter((p) => p.duplicate).length;
+    let tin = 0, tout = 0; for (const p of inc) { if (p.amount >= 0) tin += p.amount; else tout -= p.amount; }
+    const tile = (label, value, note, cls) => el('div', { class: 'tile' }, el('span', { class: 'label', text: label }), el('span', { class: 'value ' + (cls || ''), text: value }), el('span', { class: 'note', text: note }));
+
+    // Columns
+    const m = imp.map; const sampleRow = imp.rows[m.hasHeader ? 1 : 0] || [];
+    const colOpts = (allowNone) => (allowNone ? [{ value: '-1', label: '—' }] : []).concat(Array.from({ length: m.width }, (_, c) => ({ value: String(c), label: (m.hasHeader && imp.rows[0][c] ? imp.rows[0][c] : 'Column ' + (c + 1)) + (sampleRow[c] ? ' (e.g. ' + String(sampleRow[c]).slice(0, 24) + ')' : '') })));
+    const sel = (id, label, value, options, onchange) => { const s = el('select', { id, onchange: (e) => { onchange(e.target.value); rebuildImport(); render(); } }, options.map((o) => el('option', { value: o.value, text: o.label }))); s.value = String(value); return el('label', { class: 'field' }, el('span', { text: label }), s); };
+    const chk = (id, label, value, onchange) => { const c = el('input', { id, type: 'checkbox', onchange: (e) => { onchange(e.target.checked); rebuildImport(); render(); } }); c.checked = !!value; return el('label', { class: 'check' }, c, el('span', { text: label })); };
+    const columns = el('details', { class: 'card import-cols', open: imp.errors.length > imp.items.length / 4 || !imp.items.length ? true : null },
+      el('summary', null, el('b', { text: 'Columns' }), el('span', { class: 'muted small', text: ' · worked out automatically; change them if the preview looks wrong' })),
+      el('div', { class: 'cols-grid' },
+        sel('mapDate', 'Date', m.date, colOpts(false), (v) => { m.date = +v; }),
+        sel('mapOrder', 'Date format', m.order, [{ value: 'dmy', label: 'Day / month / year' }, { value: 'mdy', label: 'Month / day / year' }], (v) => { m.order = v; }),
+        sel('mapDesc', 'Description', m.desc, colOpts(false), (v) => { m.desc = +v; }),
+        sel('mapMode', 'Amounts', m.mode, [{ value: 'single', label: 'One amount column' }, { value: 'split', label: 'Separate money out and money in' }], (v) => { m.mode = v; if (v === 'split' && (m.debit < 0 || m.credit < 0)) { m.debit = m.amount >= 0 ? m.amount : 1; m.credit = Math.min(m.width - 1, m.debit + 1); } if (v === 'single' && m.amount < 0) m.amount = m.debit >= 0 ? m.debit : 1; }),
+        m.mode === 'single' ? sel('mapAmount', 'Amount', m.amount, colOpts(false), (v) => { m.amount = +v; }) : sel('mapDebit', 'Money out', m.debit, colOpts(true), (v) => { m.debit = +v; }),
+        m.mode === 'single' ? el('div', { class: 'field' }, el('span', { text: 'Sign' }), chk('mapOutPos', 'Money out is shown as a positive number', m.outPositive, (v) => { m.outPositive = v; })) : sel('mapCredit', 'Money in', m.credit, colOpts(true), (v) => { m.credit = +v; }),
+        el('div', { class: 'field' }, el('span', { text: 'First row' }), chk('mapHeader', 'First row is column headings', m.hasHeader, (v) => { m.hasHeader = v; }))),
+      imp.errors.length ? el('details', { class: 'tableview' }, el('summary', { text: imp.errors.length + (imp.errors.length === 1 ? ' row' : ' rows') + ' skipped (show why)' }),
+        el('ul', { class: 'small muted' }, imp.errors.slice(0, 50).map((e) => el('li', { text: 'Line ' + e.line + ': ' + e.reason })))) : null);
+
+    // Review table
+    const visible = prep.filter((p) => imp.filter === 'all' ? true : imp.filter === 'needs' ? p.include && !p.categoryId : imp.filter === 'dups' ? p.duplicate : p.manual || p.source === 'group');
+    const shown = imp.showAll ? visible : visible.slice(0, IMPORT_SHOW_ROWS);
+    const options = catOptions(['spend', 'income', 'loan'], true);
+    const body = el('tbody', null, shown.map((p) => {
+      const cb = el('input', { type: 'checkbox', 'aria-label': 'Import this row', onchange: (e) => { p.include = e.target.checked; render(); } }); cb.checked = p.include;
+      const s = el('select', { 'aria-label': 'Category for ' + p.description, onchange: (e) => { const n = setRowCategory(p, e.target.value); render(); if (n) toast('Also set ' + n + ' other “' + p.merchant + '” ' + (n === 1 ? 'row' : 'rows')); } }, options.map((o) => el('option', { value: o.value, text: o.label })));
+      s.value = p.categoryId || '';
+      const pillCls = p.source === 'none' ? 'over' : p.source === 'keyword' ? 'close' : p.source === 'manual' || p.source === 'group' ? 'auto' : 'ok';
+      return el('tr', { class: (p.include ? '' : 'excluded ') + (p.duplicate ? 'dup' : '') },
+        el('td', null, cb), el('td', { class: 'num', text: fmtDate(p.date, true) }),
+        el('td', null, el('div', { text: p.description }), el('div', { class: 'muted small', text: p.duplicate ? 'Already in your transactions, so it’s left out' : p.why })),
+        el('td', { class: 'amt ' + (p.amount >= 0 ? 'pos' : ''), text: signed(p.amount) }),
+        el('td', null, el('div', { class: 'cat-pick' }, catDot(p.categoryId), s)), el('td', null, el('span', { class: 'pill ' + pillCls, text: SOURCE_LABEL[p.source] || '' })));
+    }));
+    const review = card('Check the categories', 'Change any category and other rows from the same shop follow. Untick rows you don’t want.', seg([['all', 'All ' + prep.length], ['needs', 'Needs a category ' + needs], ['dups', 'Duplicates ' + dups], ['changed', 'Changed']], imp.filter, (v) => { imp.filter = v; imp.showAll = false; render(); }, 'Show'),
+      shown.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'import-table' }, el('thead', null, el('tr', null, el('th', { text: '' }), el('th', { text: 'Date' }), el('th', { text: 'Description' }), el('th', { class: 'amt', text: 'Amount' }), el('th', { text: 'Category' }), el('th', { text: 'How' }))), body))
+        : el('div', { class: 'empty' }, el('p', { text: imp.items.length ? 'Nothing to show with this filter.' : 'No rows could be read. Check the columns above.' })),
+      visible.length > shown.length ? el('div', { class: 'card-foot' }, el('span', { text: 'Showing ' + shown.length + ' of ' + visible.length + '.' }), btn('Show all', () => { imp.showAll = true; render(); }, 'small')) : null);
+
+    // Rules to remember
+    const rulesList = [...imp.rules.values()];
+    const rulesBox = rulesList.length ? card('Remember for next time', 'These become category rules, so future imports sort the same shops the same way. Edit the word to match more or less.', null,
+      el('div', { class: 'rows' }, rulesList.map((r) => {
+        const c = el('input', { type: 'checkbox', 'aria-label': 'Remember this rule', onchange: (e) => { r.remember = e.target.checked; } }); c.checked = r.remember;
+        const t = el('input', { type: 'text', value: r.edit, 'aria-label': 'Text to match', oninput: (e) => { r.edit = e.target.value; } });
+        return el('div', { class: 'rule-row' }, c, el('span', { class: 'muted small', text: 'Descriptions containing' }), t, el('span', { class: 'muted small', text: '→' }), catLabel(r.categoryId));
+      }))) : null;
+
+    const go = btn('Import ' + inc.length + (inc.length === 1 ? ' transaction' : ' transactions'), commitImport, 'primary');
+    if (!inc.length) go.disabled = true;
+    return el('div', { class: 'stack' },
+      el('div', { class: 'tiles' },
+        tile('Rows read', String(imp.items.length), imp.fileName + (imp.errors.length ? ' · ' + imp.errors.length + ' skipped' : '')),
+        tile('To import', String(inc.length), 'In ' + money(tin, 'whole') + ' · out ' + money(tout, 'whole')),
+        tile('Needs a category', String(needs), needs ? 'They’ll import as uncategorised unless you pick one' : 'Every row has a category', needs ? 'neg' : 'pos'),
+        tile('Duplicates left out', String(dups), 'Same date, amount and shop as one you already have')),
+      columns, review, rulesBox,
+      el('div', { class: 'import-bar' }, btn('Cancel import', () => { imp = null; goto('transactions'); }, 'ghost'), el('span', { class: 'spacer' }), btn('Choose another file…', pick.open, ''), pick.input, go));
+  }
+  function commitImport() {
+    const rows = imp.prep.filter((p) => p.include);
+    const newRules = [...imp.rules.values()].filter((r) => r.remember).map((r) => ({ pattern: String(r.edit || r.pattern).toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60), categoryId: r.categoryId })).filter((r) => r.pattern.length >= 2);
+    const n = rows.length;
+    commit((s) => {
+      for (const p of rows) s.transactions.push({ id: uid(), date: p.date, description: p.description, amount: p.amount, categoryId: p.categoryId || null });
+      s.rules = s.rules || [];
+      for (const r of newRules) { const ex = s.rules.find((x) => x.pattern === r.pattern); if (ex) ex.categoryId = r.categoryId; else s.rules.push({ id: uid(), pattern: r.pattern, categoryId: r.categoryId }); }
+      if (s.isExample) s.isExample = false;
+    }, 'Imported ' + n + (n === 1 ? ' transaction' : ' transactions') + (newRules.length ? ' and saved ' + newRules.length + (newRules.length === 1 ? ' rule' : ' rules') : ''));
+    imp = null; ui.txMonth = 'all'; ui.txCat = 'all'; ui.txSearch = ''; goto('transactions');
+  }
+
+  // ---- Category rules (used by every import) ----
+  function ruleForm(r) {
+    openForm({
+      title: r ? 'Edit rule' : 'Add a category rule',
+      intro: 'When an imported description contains this text, it gets this category. Longer, more specific text wins over shorter text.',
+      fields: [{ id: 'pattern', label: 'Description contains', value: r ? r.pattern : '', placeholder: 'e.g. woolworths' },
+        { id: 'categoryId', label: 'Category', type: 'select', value: r ? r.categoryId : 'groceries', options: catOptions(['spend', 'income', 'loan'], false) }],
+      danger: r ? { label: 'Delete rule', onClick: () => commit((s) => { s.rules = s.rules.filter((x) => x.id !== r.id); }, 'Rule deleted') } : null,
+      onSubmit: (v) => {
+        const pattern = v.pattern.toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+        if (pattern.length < 2) return 'Enter at least two letters to match.';
+        if (state.rules.some((x) => x.pattern === pattern && (!r || x.id !== r.id))) return 'There’s already a rule for “' + pattern + '”.';
+        if (r) commit((s) => Object.assign(s.rules.find((x) => x.id === r.id), { pattern, categoryId: v.categoryId }), 'Rule updated');
+        else commit((s) => s.rules.push({ id: uid(), pattern, categoryId: v.categoryId }), 'Rule added');
+      },
+    });
+  }
+  function applyRulesToUncategorised() {
+    const ctx = L.categoriseContext(state); let n = 0;
+    commit((s) => { for (const t of s.transactions) if (!t.categoryId) { const c = L.categorise(s, ctx, t.description, t.amount); if (c.categoryId && c.source !== 'keyword') { t.categoryId = c.categoryId; n++; } } }, null);
+    toast(n ? 'Categorised ' + n + ' transactions from your rules and history' : 'No uncategorised transactions matched a rule');
+  }
+  function rulesCard(compact) {
+    const rules = (state.rules || []).slice().sort((a, b) => a.pattern.localeCompare(b.pattern));
+    const uncategorised = state.transactions.filter((t) => !t.categoryId).length;
+    return card('Category rules', rules.length + (rules.length === 1 ? ' rule' : ' rules') + '. Imports check these first, then shops you’ve categorised before, then common Australian merchants.', btn('+ Add rule', () => ruleForm(), 'small'),
+      rules.length ? el('div', { class: 'table-wrap' }, el('table', null, el('thead', null, el('tr', null, el('th', { text: 'Description contains' }), el('th', { text: 'Category' }))),
+        el('tbody', null, (compact ? rules.slice(0, 12) : rules).map((r) => el('tr', { class: 'click', tabindex: '0', onclick: () => ruleForm(r), onkeydown: (e) => { if (e.key === 'Enter') ruleForm(r); } }, el('td', null, el('code', { text: r.pattern })), el('td', null, catLabel(r.categoryId)))))))
+        : el('p', { class: 'muted small', text: 'No rules yet. They’re made when you change a category during an import, or you can add one.' }),
+      el('div', { class: 'card-foot' }, el('span', { text: compact && rules.length > 12 ? 'Showing 12. See them all in Preferences.' : uncategorised ? uncategorised + ' transactions have no category.' : '' }),
+        uncategorised ? btn('Categorise them from rules', applyRulesToUncategorised, 'small') : el('span')));
+  }
+
+  // ---- Superannuation ----
+  const SF = L.SUPER_FACTS;
+  const fillChecks = (c) => c.text.replace('{amount}', c.amount != null ? money(c.amount, 'whole') : '').replace('{date}', c.date ? fmtDate(c.date, true) : '');
+  function superProfileForm() {
+    const sup = state.super; const p = sup.profile; const fresh = !p; const y = L.parseDate(today()).getFullYear();
+    openForm({
+      title: fresh ? 'Set up your super' : 'Edit your super details',
+      intro: 'Use your latest super statement and payslip. Everything stays in your Budget Board data.',
+      fields: [
+        [{ id: 'birthYear', label: 'Year you were born', type: 'number', step: '1', min: '1920', max: String(y - 14), value: p ? p.birthYear : y - 35 },
+          { id: 'retireAge', label: 'Retire at age', type: 'number', step: '1', min: '40', max: '80', value: p ? p.retireAge : SF.pensionAge, hint: 'You can access super from ' + SF.preservationAge + '; the Age Pension starts at ' + SF.pensionAge + '.' }],
+        [{ id: 'balance', label: 'Super balance now', type: 'number', step: '1', min: '0', value: p ? p.balance : '' },
+          { id: 'salary', label: 'Salary before tax (a year)', type: 'number', step: '1', min: '0', value: p ? p.salary : '', hint: 'Not including super.' }],
+        [{ id: 'salarySacrifice', label: 'Salary sacrifice (a year)', type: 'number', step: '1', min: '0', value: p ? p.salarySacrifice : 0, hint: 'Extra before-tax contributions.' },
+          { id: 'afterTax', label: 'After-tax contributions (a year)', type: 'number', step: '1', min: '0', value: p ? p.afterTax : 0 }],
+        [{ id: 'feePct', label: 'Admin fee (% of balance)', type: 'number', step: '0.01', min: '0', value: p ? p.feePct : 0.10, hint: 'From your statement or the fund’s fees page.' },
+          { id: 'feeFixed', label: 'Fixed fees ($ a year)', type: 'number', step: '1', min: '0', value: p ? p.feeFixed : 78 }],
+        [{ id: 'insurance', label: 'Insurance premiums ($ a year)', type: 'number', step: '1', min: '0', value: p ? p.insurance : 0 },
+          { id: 'household', label: 'Compare against', type: 'select', value: p ? p.household : 'single', options: [{ value: 'single', label: 'A single person' }, { value: 'couple', label: 'A couple (combined super)' }] }],
+        { id: 'fund', label: 'Fund name (optional)', value: p ? p.fund : '' },
+      ],
+      submit: fresh ? 'Show my projection' : 'Save',
+      danger: fresh ? null : { label: 'Clear super details', onClick: () => commit((s) => { s.super.profile = null; }, 'Super details cleared') },
+      onSubmit: (v) => {
+        if (!Number.isFinite(v.birthYear) || v.birthYear < 1920 || v.birthYear > y - 14) return 'Enter the year you were born.';
+        if (!Number.isFinite(v.retireAge) || v.retireAge < 40 || v.retireAge > 80) return 'Enter a retirement age between 40 and 80.';
+        for (const [k, label] of [['balance', 'your balance'], ['salary', 'your salary'], ['salarySacrifice', 'salary sacrifice'], ['afterTax', 'after-tax contributions'], ['feeFixed', 'fixed fees'], ['insurance', 'insurance']])
+          if (!moneyOk(Number.isFinite(v[k]) ? v[k] : 0)) return 'Check ' + label + '.';
+        if (!Number.isFinite(v.feePct) || v.feePct < 0 || v.feePct > 5) return 'Enter an admin fee between 0% and 5%.';
+        const row = { birthYear: Math.round(v.birthYear), retireAge: Math.round(v.retireAge), balance: L.round2(v.balance || 0), salary: L.round2(v.salary || 0), salarySacrifice: L.round2(v.salarySacrifice || 0), afterTax: L.round2(v.afterTax || 0),
+          feePct: v.feePct, feeFixed: L.round2(v.feeFixed || 0), insurance: L.round2(v.insurance || 0), household: v.household, fund: v.fund.slice(0, 60) };
+        commit((s) => {
+          const before = s.super.profile; s.super.profile = Object.assign({}, before || {}, row);
+          if (!before || before.balance !== row.balance) { s.super.profile.balanceDate = today(); s.super.history.push({ id: uid(), date: today(), balance: row.balance, note: fresh ? 'Starting balance' : 'Updated' }); }
+        }, fresh ? 'Super projection ready' : 'Super details saved');
+      },
+    });
+  }
+  function superStatementForm(h) {
+    openForm({
+      title: h ? 'Edit statement balance' : 'Add a statement balance',
+      intro: h ? null : 'Each balance you add is tracked on the chart. The newest one also becomes your current balance.',
+      fields: [[{ id: 'date', label: 'Date', type: 'date', value: h ? h.date : today() }, { id: 'balance', label: 'Balance', type: 'number', step: '0.01', min: '0', value: h ? h.balance : '' }],
+        { id: 'note', label: 'Note (optional)', value: h ? h.note : '', placeholder: 'e.g. Annual statement' }],
+      danger: h ? { label: 'Delete', onClick: () => commit((s) => { s.super.history = s.super.history.filter((x) => x.id !== h.id); syncSuperBalance(s); }, 'Balance deleted') } : null,
+      onSubmit: (v) => {
+        if (!L.parseDate(v.date)) return 'Pick a date.';
+        if (v.date > today()) return 'That date is in the future.';
+        if (!moneyOk(v.balance)) return 'Enter the balance.';
+        const row = { date: v.date, balance: L.round2(v.balance), note: v.note.slice(0, 60) };
+        commit((s) => { if (h) Object.assign(s.super.history.find((x) => x.id === h.id), row); else s.super.history.push(Object.assign({ id: uid() }, row)); syncSuperBalance(s); }, h ? 'Balance updated' : 'Balance added');
+      },
+    });
+  }
+  function syncSuperBalance(s) {
+    const hist = L.superHistory(s.super); const last = hist[hist.length - 1];
+    if (last && s.super.profile && (!s.super.profile.balanceDate || last.date >= s.super.profile.balanceDate || !hist.some((x) => x.date === s.super.profile.balanceDate))) { s.super.profile.balance = last.balance; s.super.profile.balanceDate = last.date; }
+  }
+
+  function widgetSuper() {
+    const sup = state.super;
+    if (!sup || !sup.profile) return el('section', { class: 'card span2' }, el('div', { class: 'card-head' }, el('div', null, el('h2', { text: 'Super' }), el('div', { class: 'sub', text: 'See where your super is heading and track it from your statements.' })), btn('Set up super', superProfileForm, 'small primary')));
+    const p = sup.profile; const pr = L.projectSuper(sup, today()); const asfa = SF.asfa[p.household] || SF.asfa.single;
+    const income = L.superIncome(pr.finalReal, p.retireAge, pr.rates); const pct = pr.finalReal / asfa.lump;
+    const pill = pct >= 1 ? el('span', { class: 'pill ok', text: '✓ On track' }) : pct >= 0.75 ? el('span', { class: 'pill close', text: '● Close' }) : el('span', { class: 'pill over', text: '▲ Behind' });
+    return el('section', { class: 'card span2' },
+      el('div', { class: 'card-head' }, el('div', null, el('h2', { text: 'Super' }), el('div', { class: 'sub', text: (p.fund ? p.fund + ' · ' : '') + 'retiring at ' + p.retireAge + ' · today’s dollars' })), btn('Open', () => goto('super'), 'small ghost')),
+      el('div', { class: 'super-strip' },
+        el('div', null, el('span', { class: 'k', text: 'Balance now' }), el('span', { class: 'big-sm', text: money(p.balance, 'whole') })),
+        el('div', null, el('span', { class: 'k', text: 'At ' + p.retireAge }), el('span', { class: 'big-sm', text: pr.years > 0 ? money(pr.finalReal, 'whole') : '—' })),
+        el('div', null, el('span', { class: 'k', text: 'Could pay a year' }), el('span', { class: 'big-sm', text: pr.years > 0 ? money(income, 'whole') : '—' })),
+        el('div', null, el('span', { class: 'k', text: 'vs ASFA comfortable' }), el('span', null, pill, ' ', el('span', { class: 'muted small', text: Math.round(pct * 100) + '%' })))));
+  }
+
+  function pageSuper() {
+    const sup = state.super;
+    if (!sup || !sup.profile) return el('div', { class: 'stack' }, card('Set up your super', null, null, el('div', { class: 'empty' },
+      el('p', { text: 'Enter your balance, salary and fees to see what you could retire with, how today’s Australian rates affect it, and how extra contributions would help.' }),
+      btn('Set up super', superProfileForm, 'primary'))), factsCard());
+    const p = sup.profile; const t = today();
+    const pr = L.projectSuper(sup, t); const r = pr.rates; const asfa = SF.asfa[p.household] || SF.asfa.single;
+    const income = L.superIncome(pr.finalReal, p.retireAge, r); const cap = L.superCapCheck(sup);
+    const real = ui.superReal !== false;
+    const tile = (label, value, note, cls) => el('div', { class: 'tile' }, el('span', { class: 'label', text: label }), el('span', { class: 'value ' + (cls || ''), text: value }), el('span', { class: 'note', text: note }));
+    const pctAsfa = pr.finalReal / asfa.lump;
+
+    // What-if: extra salary sacrifice a week
+    const extraOut = { at: el('span', { class: 'v' }), gain: el('span', { class: 'v' }), income: el('span', { class: 'v' }), cap: el('span', { class: 'v' }) };
+    const range = el('input', { id: 'ssRange', type: 'range', min: '0', max: '600', step: '10', value: '0', 'aria-label': 'Extra salary sacrifice a week' });
+    const numIn = el('input', { id: 'ssNum', type: 'number', min: '0', step: '10', value: '0', inputmode: 'decimal', 'aria-label': 'Extra salary sacrifice a week in dollars' });
+    const apply = btn('Add to my plan', () => { const n = Number(numIn.value) || 0; if (n > 0) commit((s) => { s.super.profile.salarySacrifice = L.round2(s.super.profile.salarySacrifice + n * 52); }, 'Salary sacrifice now ' + money((p.salarySacrifice + n * 52), 'whole') + ' a year'); }, 'small');
+    const showExtra = (wk) => {
+      const x = Math.max(0, Number(wk) || 0) * 52; const q = L.projectSuper(sup, t, { extraSS: x });
+      extraOut.at.textContent = money(q.finalReal, 'whole');
+      extraOut.gain.textContent = '+' + money(Math.max(0, q.finalReal - pr.finalReal), 'whole');
+      extraOut.income.textContent = money(L.superIncome(q.finalReal, p.retireAge, r), 'whole') + ' a year';
+      const used = cap.used + x; extraOut.cap.textContent = money(used, 'whole') + ' of ' + money(cap.cap, 'whole');
+      extraOut.cap.className = 'v ' + (used > cap.cap ? 'neg' : '');
+      apply.disabled = x <= 0;
+    };
+    range.addEventListener('input', () => { numIn.value = range.value; showExtra(range.value); });
+    numIn.addEventListener('input', () => { range.value = numIn.value; showExtra(numIn.value); });
+    showExtra(0);
+
+    const chartSpec = { id: 'fixed-super', title: real ? 'Projected balance in today’s dollars' : 'Projected balance (future dollars)', source: 'superProjection', type: 'line', months: 0, real };
+    const chartEl = chartCard(chartSpec, { fixed: true });
+    chartEl.querySelector('.card-head').append(seg([['real', 'Today’s $'], ['nominal', 'Future $']], real ? 'real' : 'nominal', (v) => { ui.superReal = v === 'real'; render(); }, 'Dollar type'));
+
+    const hist = L.superHistory(sup).reverse();
+    const histRows = hist.map((h, i) => {
+      const prev = hist[i + 1]; const ch = prev ? h.balance - prev.balance : null;
+      return el('tr', { class: 'click', tabindex: '0', onclick: () => superStatementForm(h), onkeydown: (e) => { if (e.key === 'Enter') superStatementForm(h); } },
+        el('td', { text: fmtDate(h.date, true) }), el('td', { class: 'muted', text: h.note }), el('td', { class: 'amt', text: money(h.balance, 'whole') }),
+        el('td', { class: 'amt ' + (ch > 0 ? 'pos' : ch < 0 ? 'neg' : 'muted'), text: ch == null ? '—' : (ch >= 0 ? '+' : '−') + money(Math.abs(ch), 'whole') }));
+    });
+    const years = el('table', null, el('thead', null, el('tr', null, ['Age', 'Year'].map((h) => el('th', { text: h })), ['Employer', 'Your extra', 'Tax', 'Earnings', 'Fees', 'Balance', 'Today’s $'].map((h) => el('th', { class: 'amt', text: h })))),
+      el('tbody', null, pr.rows.slice(1).map((row) => el('tr', null, el('td', { text: row.age }), el('td', { text: row.year }),
+        [row.employer, row.voluntary, -row.tax, row.earnings, -row.fees, row.balance, row.real].map((v) => el('td', { class: 'amt', text: (v < 0 ? '−' : '') + money(Math.abs(v), 'whole') }))))));
+
+    return el('div', { class: 'stack' },
+      el('div', { class: 'tiles' },
+        tile('Balance now', money(p.balance, 'whole'), p.balanceDate ? 'As at ' + fmtDate(p.balanceDate, true) : 'Add a statement balance'),
+        tile('At ' + p.retireAge + ', in today’s dollars', pr.years > 0 ? money(pr.finalReal, 'whole') : '—', pr.years > 0 ? money(pr.final, 'whole') + ' in future dollars, ' + pr.years + ' years away' : 'You’re at your retirement age'),
+        tile('Could pay you a year', pr.years > 0 ? money(income, 'whole') : '—', 'Until ' + 92 + ', in today’s dollars, before any Age Pension. ASFA comfortable: ' + money(asfa.budget, 'whole') + '.', pr.years > 0 ? (income >= asfa.budget ? 'pos' : '') : ''),
+        tile('Before-tax cap used this year', money(cap.used, 'whole'), cap.over ? 'Over the ' + money(cap.cap, 'whole') + ' cap' : money(cap.room, 'whole') + ' left of ' + money(cap.cap, 'whole'), cap.over ? 'neg' : '')),
+      el('div', { class: 'grid' },
+        chartEl,
+        card('What if you salary sacrificed more?', 'Try an extra amount a week, before tax. It comes out of your pay before income tax, so your take-home pay drops by less.', null,
+          el('div', { class: 'slider-row' }, range, numIn),
+          el('div', { class: 'kv' },
+            el('div', null, el('span', { class: 'k', text: 'At ' + p.retireAge + ' (today’s $)' }), extraOut.at), el('div', null, el('span', { class: 'k', text: 'Extra at retirement' }), extraOut.gain),
+            el('div', null, el('span', { class: 'k', text: 'Could pay you' }), extraOut.income), el('div', null, el('span', { class: 'k', text: 'Before-tax cap this year' }), extraOut.cap)),
+          el('div', { class: 'card-foot' }, el('span', { text: 'Projections aren’t guarantees. Returns change year to year and can be negative.' }), apply))),
+      el('div', { class: 'grid' },
+        ratesCard(sup, r),
+        card('Things to check', null, btn('Edit details', superProfileForm, 'small ghost'),
+          el('div', { class: 'rows' }, L.superChecks(sup, t).map((c) => el('div', { class: 'check-row' },
+            el('span', { class: 'pill ' + (c.level === 'info' ? '' : c.level), text: c.level === 'ok' ? '✓' : c.level === 'close' ? '●' : c.level === 'over' ? '▲' : 'i' }),
+            el('div', null, el('b', { text: c.title }), el('p', { class: 'muted small', text: fillChecks(c) }))))))),
+      el('div', { class: 'grid' },
+        card('Statement balances', 'Add your balance each time a statement arrives. The newest one becomes your current balance.', btn('+ Add balance', () => superStatementForm(), 'small primary'),
+          hist.length ? el('div', { class: 'table-wrap' }, el('table', null, el('thead', null, el('tr', null, el('th', { text: 'Date' }), el('th', { text: 'Note' }), el('th', { class: 'amt', text: 'Balance' }), el('th', { class: 'amt', text: 'Change' }))), el('tbody', null, histRows)))
+            : el('div', { class: 'empty' }, el('p', { text: 'No balances recorded yet.' }))),
+        chartCard({ id: 'fixed-superhist', title: 'Balance from your statements', source: 'superHistory', type: 'line', months: 0 }, { fixed: true })),
+      factsCard(),
+      card('Year by year', 'How the projection builds, at the rates above', null, el('details', { class: 'tableview' }, el('summary', { text: 'Show all ' + pr.years + ' years' }), el('div', { class: 'table-wrap' }, years))));
+  }
+
+  function ratesCard(sup, r) {
+    const presetSel = el('select', { id: 'superPreset', 'aria-label': 'Investment option', onchange: (e) => commit((s) => { s.super.returnPreset = e.target.value; delete s.super.overrides.ret; }, 'Return set to ' + L.SUPER_RETURNS[e.target.value].value + '%', { noUndo: true }) },
+      Object.entries(L.SUPER_RETURNS).map(([k, v]) => el('option', { value: k, text: v.label })));
+    presetSel.value = sup.returnPreset;
+    const rows = Object.entries(L.SUPER_RATE_KEYS).map(([k, def]) => {
+      const manual = Number.isFinite(sup.overrides[k]); const base = def.def(sup);
+      const input = el('input', { id: 'rate_' + k, type: 'number', step: def.unit === '$' ? '500' : '0.05', min: String(def.min), max: String(def.max), value: String(r[k]), inputmode: 'decimal', 'aria-label': def.label });
+      input.addEventListener('change', () => {
+        const v = Number(input.value);
+        if (input.value.trim() === '' || !Number.isFinite(v) || v < def.min || v > def.max) { toast(def.label + ' must be between ' + def.min + ' and ' + def.max + '.'); input.value = String(r[k]); return; }
+        commit((s) => { if (v === base) delete s.super.overrides[k]; else s.super.overrides[k] = v; }, def.label + (v === base ? ' back to the Australian figure' : ' set to ' + (def.unit === '$' ? money(v, 'whole') : v + '%')), { noUndo: true });
+      });
+      return el('div', { class: 'rate-row' },
+        el('div', null, el('b', { text: def.label }), el('p', { class: 'muted small', text: def.hint })),
+        el('div', { class: 'rate-ctl' },
+          el('span', { class: 'rate-in' }, def.unit === '$' ? el('span', { class: 'muted', text: '$' }) : null, input, def.unit === '%' ? el('span', { class: 'muted', text: '%' }) : null),
+          manual ? el('span', { class: 'pill close', title: 'Australian figure: ' + (def.unit === '$' ? money(base, 'whole') : base + '%'), text: 'Manual' }) : el('span', { class: 'pill ok', text: 'Current AU' }),
+          manual ? btn('Reset', () => commit((s) => { delete s.super.overrides[k]; }, def.label + ' reset to ' + (def.unit === '$' ? money(base, 'whole') : base + '%'), { noUndo: true }), 'small ghost') : null));
+    });
+    return card('Rates used', 'These start at current Australian figures. Type your own when they change; Reset goes back.', null,
+      el('label', { class: 'field' }, el('span', { text: 'Investment option (sets the expected return)' }), presetSel),
+      el('div', { class: 'rows' }, rows));
+  }
+
+  function factsCard() {
+    const f = SF; const fmtV = (x) => (x.unit === '$' ? money(x.value, 'whole') : x.value + '%');
+    const items = ['sg', 'ccCap', 'nccCap', 'maxBase', 'ctax', 'div293', 'cashRate', 'cpi', 'lastYear', 'longRun'].map((k) => f[k]);
+    return card('Current Australian figures', 'Checked ' + fmtDate(f.checked, true) + '. Links open the source.', null,
+      el('div', { class: 'facts' }, items.map((x) => el('div', { class: 'fact' },
+        el('span', { class: 'k', text: x.label }), el('b', { class: 'num', text: fmtV(x) }), el('span', { class: 'muted small', text: x.note + ' ' }), el('a', { href: x.url, target: '_blank', rel: 'noopener noreferrer', class: 'small', text: x.source }))),
+        el('div', { class: 'fact' }, el('span', { class: 'k', text: f.asfa.label }), el('b', { class: 'num', text: money(f.asfa.single.lump, 'whole') + ' single · ' + money(f.asfa.couple.lump, 'whole') + ' couple' }),
+          el('span', { class: 'muted small', text: f.asfa.note + ' ' }), el('a', { href: f.asfa.url, target: '_blank', rel: 'noopener noreferrer', class: 'small', text: f.asfa.source }))),
+      el('p', { class: 'muted small', text: 'This is general information, not financial advice. For advice about your situation, talk to a licensed financial adviser or your fund.' }));
+  }
+
+  function pageSpending() {
+    const s = L.summary(state, today());
+    const planRow = (label, v, cls) => el('div', { class: 'plan-row ' + (cls || '') }, el('span', { text: label }), el('span', { class: v < 0 && cls === 'total' ? 'neg' : '', text: (v < 0 ? '−' : '') + money(Math.abs(v), 'whole') }));
+    const plan = card('Monthly plan', 'Where a typical month’s income is meant to go', btn('Edit income', incomeForm, 'small ghost'),
+      el('div', { class: 'plan' }, planRow('Income target', s.income), planRow('Home loan repayments', -s.loanMonthly), planRow('Bills (monthly average)', -s.billsMonthly), planRow('Spending budgets', -s.budgets), planRow(s.unallocated >= 0 ? 'Not yet allocated' : 'Over-allocated', s.unallocated, 'total')),
+      el('p', { class: 'muted small', text: s.unallocated >= 0 ? 'Room for savings, extra loan repayments or a new budget.' : 'Your plan spends more than your income target. Trim a budget or check your bills.' }));
+    const mb = L.monthBounds(today(), 0); const spent = L.spendByCategory(state.transactions, mb.from, mb.to);
+    const catTable = el('div', { class: 'table-wrap' }, el('table', null,
+      el('thead', null, el('tr', null, el('th', { text: 'Category' }), el('th', { text: 'Used for' }), el('th', { class: 'amt', text: 'Monthly budget' }), el('th', { class: 'amt', text: 'Spent this month' }), el('th', { text: 'Status' }))),
+      el('tbody', null, state.categories.map((c) => {
+        const sp = spent[c.id] || 0; const st = L.budgetStatus(sp, c.limit);
+        return el('tr', { class: 'click', tabindex: '0', onclick: () => categoryForm(c), onkeydown: (e) => { if (e.key === 'Enter') categoryForm(c); } },
+          el('td', null, catLabel(c.id)), el('td', { class: 'muted', text: c.kind === 'spend' ? 'Spending' : c.kind === 'income' ? 'Income' : 'Home loan' }),
+          el('td', { class: 'amt', text: c.limit ? money(c.limit, 'whole') : '—' }), el('td', { class: 'amt', text: c.kind === 'income' ? '—' : money(sp, 'whole') }),
+          el('td', null, st === 'over' ? el('span', { class: 'pill over', text: '▲ Over' }) : st === 'close' ? el('span', { class: 'pill close', text: '● Close to limit' }) : st === 'ok' ? el('span', { class: 'pill ok', text: '✓ On track' }) : el('span', { class: 'muted small', text: c.kind === 'spend' ? 'No limit' : '' })));
+      }))));
+    return el('div', { class: 'stack' },
+      el('div', { class: 'grid' }, card('This month by category', 'Click a category to set its budget', null, budgetRows(true)), plan),
+      card('Categories', 'Colours stay with a category in every chart', btn('+ Add category', () => categoryForm(), 'primary small'), catTable),
+      el('div', { class: 'charts' }, chartCard({ id: 'fixed-bva', title: 'Budget vs spent, this month', source: 'budgetVsActual', type: 'hbar', months: 0 }, { fixed: true }), chartCard({ id: 'fixed-trend', title: 'Top categories over 6 months', source: 'categoryTrend', type: 'line', months: 6 }, { fixed: true })));
+  }
+  function incomeForm() {
+    openForm({ title: 'Monthly income target', intro: 'Your usual take-home pay per month. It’s used for the monthly plan; actual income comes from your transactions.',
+      fields: [{ id: 'income', label: 'Take-home pay per month', type: 'number', step: '1', min: '0', value: state.settings.monthlyIncome || '' }],
+      onSubmit: (v) => { if (!moneyOk(v.income)) return 'Enter an amount of zero or more.'; commit((s) => { s.settings.monthlyIncome = L.round2(v.income); }, 'Income target updated'); } });
+  }
+
+  function seg(options, value, onPick, label) {
+    return el('div', { class: 'seg', role: 'group', 'aria-label': label }, options.map(([v, text]) => el('button', { type: 'button', 'aria-pressed': String(v === value), text, onclick: () => onPick(v) })));
+  }
+  function pagePreferences() {
+    const theme = lsGet(LS.theme) || 'auto'; const accentMode = lsGet(LS.accentMode) === 'custom' ? 'custom' : lsGet(LS.accentMode) === 'windows' && HOST ? 'windows' : 'teal'; const custom = validHex(lsGet(LS.accentCustom)) || TEAL;
+    const colour = el('input', { id: 'accentPick', type: 'color', value: custom, 'aria-label': 'Custom accent colour' });
+    colour.addEventListener('input', () => { document.documentElement.style.setProperty('--accent', colour.value); document.documentElement.style.setProperty('--accent-ink', inkFor(colour.value)); });
+    colour.addEventListener('change', () => { lsSet(LS.accentCustom, colour.value); applyAccent(); render(); });
+    const curSel = el('select', { id: 'currency', onchange: (e) => commit((s) => { s.settings.currency = e.target.value; }, 'Currency changed to ' + e.target.value, { noUndo: true }) }, Object.keys(CURRENCIES).map((c) => el('option', { value: c, text: c })));
+    curSel.value = state.settings.currency;
+    const fileIn = el('input', { id: 'importFile', type: 'file', accept: '.json,application/json', style: 'display:none', onchange: (e) => importFile(e.target.files && e.target.files[0]) });
+    let armed = false; const erase = btn('Erase everything', () => {
+      if (!armed) { armed = true; erase.textContent = 'Click again to erase'; erase.classList.add('armed'); setTimeout(() => { armed = false; erase.textContent = 'Erase everything'; erase.classList.remove('armed'); }, 4000); return; }
+      const cur = state.settings.currency; commit((s) => { Object.assign(s, L.emptyState()); s.settings.currency = cur; }, 'Everything erased');
+    }, 'danger');
+    const pref = (title, note, ...ctl) => el('div', { class: 'pref' }, el('div', { class: 'label' }, el('b', { text: title }), note ? el('span', { text: note }) : null), el('div', { class: 'ctl' }, ...ctl));
+    const where = state.isExample ? 'You’re looking at example data, which isn’t saved.' : HOST ? 'Saved to a file on this PC after every change. Nothing is sent anywhere.' : fileStatus === 'connected' ? 'Saved to ' + fileName() + ' on this PC, with a copy in this browser. Nothing is sent anywhere.' : 'Saved in this browser only. Connect a data file so it lives in a file you can back up.';
+    const fileCtl = HOST
+      ? [el('code', { class: 'small', style: 'overflow-wrap:anywhere', text: desktop.path || '…' }), btn('Show in folder', () => HOST.postMessage({ type: 'reveal' }), 'small'), btn('Move it to…', () => HOST.postMessage({ type: 'moveFile' }), 'small'), btn('Open a different file…', () => HOST.postMessage({ type: 'openFile' }), 'small ghost')]
+      : !FS_OK
+      ? [el('span', { class: 'muted small', text: 'This browser can’t save straight to a file. Open Budget Board in Edge or Chrome for that; here, use Download backup now and then.' })]
+      : fileStatus === 'connected' ? [el('span', { class: 'chip ok', text: fileName() }), btn('Use a different file…', openDataFile, 'small'), btn('Stop saving to file', forgetFile, 'small ghost')]
+        : fileStatus === 'needs-permission' ? [btn('Reconnect ' + fileName(), reconnectFile, 'small primary'), btn('Forget it', forgetFile, 'small ghost')]
+          : [btn('Create a new data file…', createDataFile, 'small primary'), btn('Open an existing data file…', openDataFile, 'small'), fileError ? el('span', { class: 'neg small', text: fileError }) : null];
+    return el('div', { class: 'stack' },
+      card('Appearance', null, null,
+        pref('Theme', 'Auto follows your Windows light or dark setting.', seg([['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], theme, (v) => { lsSet(LS.theme, v); applyTheme(); render(); }, 'Theme')),
+        pref('Accent colour', HOST ? 'Windows uses the accent colour from your Windows settings and follows it when it changes.' : 'A browser page can’t read your Windows accent colour, so pick one here.', seg((HOST ? [['windows', 'Windows']] : []).concat([['teal', 'Budget Board teal'], ['custom', 'Custom']]), accentMode, (v) => { lsSet(LS.accentMode, v); applyAccent(); render(); }, 'Accent'), accentMode === 'custom' ? colour : null)),
+      card('Money', null, null,
+        pref('Currency', 'Changes how amounts are shown. It doesn’t convert them.', curSel),
+        pref('Income target', 'Used by the monthly plan on the Spending page.', el('span', { class: 'num', text: money(state.settings.monthlyIncome, 'whole') + ' a month' }), btn('Change', incomeForm, 'small'))),
+      rulesCard(false),
+      card('Your data', where, null,
+        pref('Data file', HOST ? 'Budget Board reads this file when it opens and writes it after every change. A dated copy goes in the Backups folder next to it each day (the last 14 are kept).' : 'A .json file on your PC that Budget Board reads when it opens and writes after every change. Put it in Documents or OneDrive to back it up.', ...fileCtl),
+        pref('Backup', 'A file with everything: transactions, bills, loan, budgets and charts.', btn('Download backup', () => saveFile('budget-board-backup-' + today() + '.json', JSON.stringify(Object.assign({}, state, { isExample: false }), null, 1)), 'small'), btn('Copy backup', () => copyText(JSON.stringify(state), 'Backup copied. Paste it into a text file to keep it.'), 'small')),
+        pref('Restore', 'Load a backup file. It’s read on this PC and replaces what’s here (you can undo).', btn('Choose backup file…', () => fileIn.click(), 'small'), fileIn),
+        pref('Import', 'Bring in a CSV from your bank, with every row categorised for you to check.', btn('Import CSV…', () => goto('import'), 'small')),
+        pref('Transactions', 'For spreadsheets.', btn('Copy as CSV', copyCSV, 'small'), btn('Download CSV', () => saveFile('budget-transactions-' + today() + '.csv', L.toCSV(state)), 'small')),
+        pref('About', null, el('span', { class: 'muted', text: 'Budget Board ' + APP_VERSION + (HOST ? ' · Windows app' : ' · browser version') }), el('a', { href: 'https://github.com/carson0va4/BudgetBoard/releases', target: '_blank', rel: 'noopener noreferrer', class: 'small', text: 'Releases and changes' })),
+        pref('Start over', null, btn('Load example data', () => commit((s) => { Object.assign(s, L.exampleState(today())); }, 'Example data loaded'), 'small'), erase)));
+  }
+
+  // ---- Data in/out ----
+  async function copyText(text, ok) { try { await navigator.clipboard.writeText(text); toast(ok); } catch (e) { toast('Couldn’t copy: your browser blocked the clipboard.'); } }
+  function copyCSV() { copyText(L.toCSV(state), 'Copied ' + state.transactions.length + ' transactions as CSV'); }
+  function saveFile(filename, data) {
+    if (HOST) { HOST.postMessage({ type: 'export', kind: filename.endsWith('.csv') ? 'csv' : 'json', data }); return; }
+    try {
+      const url = URL.createObjectURL(new Blob([data], { type: filename.endsWith('.csv') ? 'text/csv' : 'application/json' }));
+      const a = el('a', { href: url, download: filename }); document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (e) { toast('The download didn’t start. Use Copy instead.'); }
+  }
+  function importFile(file) {
+    if (!file) return;
+    if (file.size > IMPORT_MAX_BYTES) { toast('That file is over 20 MB, which is too big for a Budget Board backup.'); return; }
+    const r = new FileReader();
+    r.onload = () => {
+      try { const next = L.normaliseState(JSON.parse(String(r.result))); next.isExample = false; commit((s) => { Object.assign(s, next); }, 'Backup restored: ' + next.transactions.length + ' transactions'); }
+      catch (e) { toast('That file couldn’t be read as a Budget Board backup.'); }
+    };
+    r.onerror = () => toast('That file couldn’t be opened.');
+    r.readAsText(file);
+  }
+
+  // ---- Theme & accent ----
+  const hostTheme = document.documentElement.getAttribute('data-theme');
+  function validHex(v) { return /^#[0-9a-fA-F]{6}$/.test(v || '') ? v : null; }
+  function inkFor(hex) {
+    const n = parseInt(hex.slice(1), 16); const ch = [n >> 16, (n >> 8) & 255, n & 255].map((c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
+    const lum = 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]; return lum > 0.4 ? '#0b1312' : '#ffffff';
+  }
+  let applyingTheme = false;
+  function applyTheme() {
+    const t = lsGet(LS.theme) || 'auto'; applyingTheme = true;
+    if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+    else if (hostTheme) document.documentElement.setAttribute('data-theme', hostTheme); else document.documentElement.removeAttribute('data-theme');
+    applyingTheme = false;
+  }
+  function applyAccent() {
+    const root = document.documentElement; const mode = lsGet(LS.accentMode);
+    const c = mode === 'windows' && HOST ? (validHex(desktop.windowsAccent) || TEAL) : (validHex(lsGet(LS.accentCustom)) || TEAL);
+    if (mode === 'custom' || (mode === 'windows' && HOST && validHex(desktop.windowsAccent))) { root.style.setProperty('--accent', c); root.style.setProperty('--accent-ink', inkFor(c)); }
+    else { root.style.removeProperty('--accent'); root.style.removeProperty('--accent-ink'); }
+  }
+  let themeTimer = null;
+  const redrawSoon = () => { clearTimeout(themeTimer); themeTimer = setTimeout(render, 60); };
+  new MutationObserver(() => {
+    if (applyingTheme) return;
+    const t = lsGet(LS.theme) || 'auto'; const cur = document.documentElement.getAttribute('data-theme');
+    if ((t === 'light' || t === 'dark') && cur !== t) { applyTheme(); return; }
+    redrawSoon();
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  if (window.matchMedia) { try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', redrawSoon); } catch (e) { /* old browser */ } }
+
+  // ---- Render & routing ----
+  const RENDER = { overview: pageOverview, transactions: pageTransactions, import: pageImport, bills: pageBills, loan: pageLoan, super: pageSuper, spending: pageSpending, preferences: pagePreferences };
+  function currentPage() { const h = location.hash.slice(1); return RENDER[h] ? h : 'overview'; }
+  function render() {
+    const page = currentPage(); destroyCharts(); document.body.classList.toggle('on-import', page === 'import' && !!imp);
+    for (const a of document.querySelectorAll('#nav a')) { if (a.dataset.page === page || (page === 'import' && a.dataset.page === 'transactions')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
+    $('pageTitle').textContent = PAGES[page].title; $('pageSub').textContent = PAGES[page].sub;
+    const banner = $('banner'); banner.replaceChildren();
+    if (state.isExample) banner.append(el('div', { class: 'banner', role: 'note' },
+      el('p', null, el('b', { text: 'You’re exploring example data. ' }), 'Try paying a bill or adding a transaction and watch every widget update. Nothing is saved until you choose.'),
+      el('div', { class: 'top-actions' }, btn('Keep the examples and save', () => commit((s) => { s.isExample = false; }, 'Example data kept. Changes now save.', { noUndo: true })),
+        btn('Start with my own data', () => { const cur = state.settings.currency; commit((s) => { Object.assign(s, L.emptyState()); s.settings.currency = cur; }, 'Fresh start. Add your loan, bills and first transactions.'); goto('overview'); }, 'primary'))));
+    else if (fileStatus === 'needs-permission') banner.append(el('div', { class: 'banner', role: 'note' },
+      el('p', null, el('b', { text: 'Reconnect your data file. ' }), 'Your browser asks once per visit before Budget Board can open ' + fileName() + ' again. Until then, changes are kept in this browser and written to the file when you reconnect.'),
+      el('div', { class: 'top-actions' }, btn('Reconnect ' + fileName(), reconnectFile, 'primary'))));
+    else if (fileStatus === 'none' && FS_OK && !lsGet('budgetboard.fileTipDismissed')) banner.append(el('div', { class: 'banner', role: 'note' },
+      el('p', null, el('b', { text: 'Your data is only in this browser. ' }), 'Save it to a file on your PC so clearing browser data can’t wipe it.'),
+      el('div', { class: 'top-actions' }, btn('Not now', () => { lsSet('budgetboard.fileTipDismissed', '1'); render(); }, 'ghost'), btn('Open existing file…', openDataFile), btn('Create data file…', createDataFile, 'primary'))));
+    const node = RENDER[page]();
+    $('page').replaceChildren(node);
+    drawPending(); setChip(); sendAppearance();
+  }
+  window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+  $('addTxBtn').addEventListener('click', () => txForm());
+  $('dlg').addEventListener('click', (e) => { if (e.target === $('dlg')) $('dlg').close(); });
+
+  // ---- Start ----
+  $('sideVersion').textContent = 'Version ' + APP_VERSION;
+  applyTheme(); applyAccent();
+  // Test helpers: ?page=bills and ?theme=dark open straight to a page or theme.
+  try {
+    const q = new URLSearchParams(location.search);
+    if (RENDER[q.get('page')] && !location.hash) history.replaceState(null, '', '#' + q.get('page'));
+    if (q.get('theme') === 'light' || q.get('theme') === 'dark') document.documentElement.setAttribute('data-theme', q.get('theme'));
+  } catch (e) { /* ignore */ }
+  state = loadLocal() || L.exampleState(today()); sortTx();
+  render();
+  if (HOST) { HOST.addEventListener('message', (e) => onHostMessage(e.data)); HOST.postMessage({ type: 'ready' }); setChip(); }
+  else initFile();
+})();

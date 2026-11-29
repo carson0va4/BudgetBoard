@@ -1,0 +1,71 @@
+# Changelog
+
+All notable changes to Budget Board are recorded here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+While the version starts with 0, new features raise the middle number and fixes raise the last one. 1.0.0 will mark the first version proven in day-to-day use on Windows.
+
+Versions before 0.7.0 were built before this repository existed. Their history is recorded here, but they weren't tagged and their code isn't stored separately.
+
+## [Unreleased]
+
+## [0.7.0] - 2026-11-30
+The first version built and released from this repository, and the first build of the Windows app on Windows itself.
+### Added
+- GitHub Actions build. Every push runs the logic tests and the Core tests, checks the built page matches its sources, and builds a self-contained `BudgetBoard.exe`.
+- Releases from version tags (`v0.7.0` …). Each release ships the Windows app, the same app as a single HTML file for Edge or Chrome, and SHA-256 checksums. The release notes come from this changelog.
+- The version comes from one place (`Directory.Build.props`), and the app shows it in Preferences → About and in the sidebar.
+- Automated tests for the budget logic: loan, super, CSV import, auto-categorising, saved data checks and chart data.
+- Contributor notes (`docs/ARCHITECTURE.md`, `CLAUDE.md`) and a security policy.
+### Changed
+- The Windows app is now the main way to run Budget Board; the HTML file stays available from each release.
+- `.gitignore` keeps budget data files and backups out of the repository.
+
+## [0.6.0] - 2026-11-30
+### Added
+- Import transactions from a bank CSV, with every row sorted into a category automatically and shown for review before anything is saved.
+- Works with Australian bank exports with or without a header row: one amount column or separate money-out/money-in columns, day/month dates, decimal commas, and comma, semicolon or tab separators. A Columns panel corrects anything detected wrongly.
+- How categories are chosen, in order: your rules, your bills, shops you've categorised before, then a list of common Australian merchants. Each row shows which one picked its category.
+- Changing a row's category also changes other rows from the same shop and offers to save a rule. Saved rules apply to every later import.
+- Rows already in your transactions are flagged as duplicates and left out.
+- A Category rules manager (Transactions and Preferences), "Categorise them from rules" for older uncategorised transactions, and a "use this category in future imports" option when editing a transaction.
+
+## [0.5.0] - 2026-11-18
+### Added
+- Super screen: a projection to retirement in today's or future dollars, with bands for returns 2% lower and higher, and ASFA's comfortable retirement benchmark.
+- Starts from current Australian figures (super guarantee 12%, 2026–27 contribution caps, Moneysmart return assumptions, RBA cash rate, CPI) with a source link for each. Any rate can be set by hand and reset.
+- A what-if slider for extra salary sacrifice, before-tax cap checks, a "Things to check" list, a log of statement balances with a chart, and a year-by-year table.
+- A Super widget on Overview, and two Super charts in the chart builder.
+
+## [0.4.0] - 2026-11-18
+### Added
+- A photo of your home at the top of the Home loan page. Choose it or drag it in; it's resized and kept in your data, and can be changed or removed.
+### Changed
+- Backups up to 20 MB can be restored, so ones with a photo fit.
+
+## [0.3.0] - 2026-11-17
+### Added
+- Windows desktop app source: a WPF window hosting the interface in WebView2, built as one self-contained `.exe`.
+- The desktop app reads and writes `Documents\Budget Board\budget-board-data.json` with no permission prompts. It saves safely through a temporary file, keeps a dated backup each day (the last 14), and moves an unreadable data file aside instead of overwriting it.
+- Preferences to show the data file in Explorer, move it (for example to OneDrive) or open another. Exports go through normal Save dialogs.
+- A Windows accent colour option (the title bar follows it on Windows 11), a single running copy, remembered window size and position, and saving anything pending on close.
+### Known issues
+- This version was never compiled on Windows; 0.7.0 is the first real build.
+
+## [0.2.0] - 2026-11-16
+### Added
+- Runs as one HTML file on your PC in Edge or Chrome, with no internet needed: the chart library is built in.
+- Saves to a data file you choose (with a copy kept in the browser). It asks to reconnect once per visit, and whichever copy is newer wins.
+### Removed
+- Saving to a Claude account (from 0.1.0).
+
+## [0.1.0] - 2026-11-16
+### Added
+- First version, as a hosted web page.
+- Overview with linked widgets for upcoming bills, home loan, spending against budgets, and recent transactions, all reading one shared ledger.
+- Paying a bill records a transaction and moves its due date on. A loan repayment splits into interest and principal and lowers the balance.
+- Pages for transactions, bills, home loan (with an extra-repayment slider and payoff forecast), spending budgets with a monthly plan, and preferences.
+- A chart builder (bar, line, stacked, doughnut) with a table view for every chart.
+- Example data to explore, light and dark themes, and teal or custom accent colours.
+
+[Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.7.0

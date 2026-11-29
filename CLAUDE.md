@@ -1,0 +1,9 @@
+# Notes for Claude working on Budget Board
+
+- The version lives only in `Directory.Build.props`. For a release, bump it, add a `CHANGELOG.md` section (Keep a Changelog), run `python ui/build.py`, commit, then tag `vX.Y.Z`.
+- Edit `ui/template.html`, `ui/logic.js` and `ui/app.js`, never `src/BudgetBoard/ui/index.html` directly: rebuild it with `python ui/build.py` and commit it (CI fails if it's stale).
+- Before pushing, run `node --check ui/*.js`, `node --test tests/ui/logic.test.mjs`, and the Core tests if .NET is available.
+- Logic goes in `ui/logic.js` (pure, no DOM); `normaliseState` must check every new field so old data still loads.
+- User text goes into the page only as text (the `el()` helper), never through `innerHTML`.
+- Never commit budget data, backups or anything personal. Don't write, replace or delete files on the owner's PC without asking first.
+- Australian super figures are in `SUPER_FACTS`, each with a source and the date it was checked. Look them up again before changing them.
