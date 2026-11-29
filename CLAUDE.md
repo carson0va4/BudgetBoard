@@ -1,6 +1,6 @@
 # Notes for Claude working on Budget Board
 
-- The version lives only in `Directory.Build.props`. For a release, bump it, add a `CHANGELOG.md` section (Keep a Changelog), run `python ui/build.py`, commit, then tag `vX.Y.Z`.
+- The version lives only in `Directory.Build.props`. For a release, bump it, add a `CHANGELOG.md` section (Keep a Changelog), run `python ui/build.py`, and push to `main`: the workflow tags and releases any version that isn't released yet. (Tag pushes from Claude's session are refused by its git proxy, so don't rely on pushing tags.)
 - Edit `ui/template.html`, `ui/logic.js` and `ui/app.js`, never `src/BudgetBoard/ui/index.html` directly: rebuild it with `python ui/build.py` and commit it (CI fails if it's stale).
 - Before pushing, run `node --check ui/*.js`, `node --test tests/ui/logic.test.mjs`, and the Core tests if .NET is available.
 - Logic goes in `ui/logic.js` (pure, no DOM); `normaliseState` must check every new field so old data still loads.

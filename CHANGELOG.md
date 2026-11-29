@@ -12,7 +12,7 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 The first version built and released from this repository, and the first build of the Windows app on Windows itself.
 ### Added
 - GitHub Actions build. Every push runs the logic tests and the Core tests, checks the built page matches its sources, and builds a self-contained `BudgetBoard.exe`.
-- Releases from version tags (`v0.7.0` …). Each release ships the Windows app, the same app as a single HTML file for Edge or Chrome, and SHA-256 checksums. The release notes come from this changelog.
+- Automatic releases: when `main` builds a version that isn't released yet, the workflow tags it (`v0.7.0` …) and publishes the release. Each release ships the Windows app, the same app as a single HTML file for Edge or Chrome, and SHA-256 checksums. The release notes come from this changelog.
 - The version comes from one place (`Directory.Build.props`), and the app shows it in Preferences → About and in the sidebar.
 - Automated tests for the budget logic: loan, super, CSV import, auto-categorising, saved data checks and chart data.
 - Contributor notes (`docs/ARCHITECTURE.md`, `CLAUDE.md`) and a security policy.

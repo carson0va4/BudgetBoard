@@ -1,5 +1,7 @@
 # Builds and tests Budget Board on every push and pull request.
-# Pushing a tag like v0.7.0 (matching <Version> in Directory.Build.props) also publishes a GitHub release.
+# Releases: when a push to main carries a version (from Directory.Build.props) that has no release yet,
+# the release job tags that commit vX.Y.Z and publishes the release, with notes from CHANGELOG.md.
+# Pushing a vX.Y.Z tag yourself also works; the tag must match the version.
 name: Build
 
 on:
@@ -93,7 +95,7 @@ jobs:
 
   release:
     name: Publish release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: windows
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -101,17 +103,31 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v6
+      - name: Is this version already released?
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.windows.outputs.version }}
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Version $VERSION is already released, so there's nothing to publish." >> "$GITHUB_STEP_SUMMARY"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/download-artifact@v7
+        if: steps.check.outputs.new == 'true'
         with:
           path: out
           merge-multiple: true
       - name: Release notes from CHANGELOG.md
+        if: steps.check.outputs.new == 'true'
         env:
           VERSION: ${{ needs.windows.outputs.version }}
         run: python3 tools/release_notes.py "$VERSION" > notes.md
       - name: Create the release
+        if: steps.check.outputs.new == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.windows.outputs.version }}
-        run: gh release create "$TAG" out/* --title "Budget Board $VERSION" --notes-file notes.md --verify-tag
+        run: gh release create "v$VERSION" out/* --target "$GITHUB_SHA" --title "Budget Board $VERSION" --notes-file notes.md

@@ -17,7 +17,7 @@ src/BudgetBoard/             WPF window hosting the page in WebView2
 tests/BudgetBoard.Tests/     Core tests (a tiny runner: `dotnet run`, not `dotnet test`)
 tests/ui/logic.test.mjs      Logic tests (`node --test`)
 tools/release_notes.py       Takes one version's section from CHANGELOG.md for the GitHub release
-.github/workflows/build.yml  CI: interface checks → Windows build → release on tags
+.github/workflows/build.yml  CI: interface checks → Windows build → release when the version is new
 ```
 
 ## One interface, two ways to run it

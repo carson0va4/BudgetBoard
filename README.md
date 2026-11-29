@@ -65,7 +65,7 @@ How it fits together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 Versions follow [Semantic Versioning](https://semver.org). The number lives only in `Directory.Build.props`, and every change is listed in [CHANGELOG.md](CHANGELOG.md).
 
-To release: set `<Version>` in `Directory.Build.props`, add its section to `CHANGELOG.md`, and run `python ui/build.py`. Commit, then tag `vX.Y.Z` and push the tag. The workflow checks that the tag matches the version, builds everything, and publishes the release with notes from the changelog.
+To release: set `<Version>` in `Directory.Build.props`, add its section to `CHANGELOG.md`, run `python ui/build.py`, and push to `main`. When the build passes and that version has no release yet, the workflow tags the commit `vX.Y.Z` and publishes the release with notes from the changelog. Pushes that don't change the version just build.
 
 ## Licence
 
