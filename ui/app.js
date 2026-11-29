@@ -1283,13 +1283,12 @@
   // The top-right button does each page's main job.
   function pageActions(page) {
     switch (page) {
-      case 'overview': return [btn('+ Add transaction', () => txForm(), 'primary')];
       case 'transactions': return [btn('Import CSV…', () => goto('import')), btn('+ Add transaction', () => txForm(), 'primary')];
       case 'bills': return [btn('+ Add bill', () => billForm(), 'primary')];
       case 'loan': return [state.loan.enabled ? btn('Record repayment', payLoan, 'primary') : btn('Set up home loan', loanForm, 'primary')];
       case 'super': return [state.super && state.super.profile ? btn('+ Add balance', () => superStatementForm(), 'primary') : btn('Set up super', superProfileForm, 'primary')];
       case 'spending': return [btn('+ Add category', () => categoryForm(), 'primary')];
-      default: return [];  // Import has its own action bar; Preferences needs none
+      default: return [];  // Overview has Add buttons in its widgets; Import has its own action bar; Preferences needs none
     }
   }
   function currentPage() { const h = location.hash.slice(1); return RENDER[h] ? h : 'overview'; }
