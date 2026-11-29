@@ -8,6 +8,10 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-11-30
+### Changed
+- The button at the top right of each page now does that page's main job, instead of always being "+ Add transaction": Add transaction on Overview (plus Import CSV on Transactions), Add bill on Bills, Record repayment (or Set up home loan) on Home loan, Add balance (or Set up super) on Super, and Add category on Spending. Preferences and the import screen have none.
+
 ## [0.7.0] - 2026-11-30
 The first version built and released from this repository, and the first build of the Windows app on Windows itself.
 ### Added
@@ -67,5 +71,6 @@ The first version built and released from this repository, and the first build o
 - A chart builder (bar, line, stacked, doughnut) with a table view for every chart.
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
-[Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/carson0va4/BudgetBoard/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.7.0

@@ -1280,6 +1280,18 @@
 
   // ---- Render & routing ----
   const RENDER = { overview: pageOverview, transactions: pageTransactions, import: pageImport, bills: pageBills, loan: pageLoan, super: pageSuper, spending: pageSpending, preferences: pagePreferences };
+  // The top-right button does each page's main job.
+  function pageActions(page) {
+    switch (page) {
+      case 'overview': return [btn('+ Add transaction', () => txForm(), 'primary')];
+      case 'transactions': return [btn('Import CSV…', () => goto('import')), btn('+ Add transaction', () => txForm(), 'primary')];
+      case 'bills': return [btn('+ Add bill', () => billForm(), 'primary')];
+      case 'loan': return [state.loan.enabled ? btn('Record repayment', payLoan, 'primary') : btn('Set up home loan', loanForm, 'primary')];
+      case 'super': return [state.super && state.super.profile ? btn('+ Add balance', () => superStatementForm(), 'primary') : btn('Set up super', superProfileForm, 'primary')];
+      case 'spending': return [btn('+ Add category', () => categoryForm(), 'primary')];
+      default: return [];  // Import has its own action bar; Preferences needs none
+    }
+  }
   function currentPage() { const h = location.hash.slice(1); return RENDER[h] ? h : 'overview'; }
   function render() {
     const page = currentPage(); destroyCharts(); document.body.classList.toggle('on-import', page === 'import' && !!imp);
@@ -1296,12 +1308,12 @@
     else if (fileStatus === 'none' && FS_OK && !lsGet('budgetboard.fileTipDismissed')) banner.append(el('div', { class: 'banner', role: 'note' },
       el('p', null, el('b', { text: 'Your data is only in this browser. ' }), 'Save it to a file on your PC so clearing browser data can’t wipe it.'),
       el('div', { class: 'top-actions' }, btn('Not now', () => { lsSet('budgetboard.fileTipDismissed', '1'); render(); }, 'ghost'), btn('Open existing file…', openDataFile), btn('Create data file…', createDataFile, 'primary'))));
+    $('pageActions').replaceChildren(...pageActions(page));
     const node = RENDER[page]();
     $('page').replaceChildren(node);
     drawPending(); setChip(); sendAppearance();
   }
   window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
-  $('addTxBtn').addEventListener('click', () => txForm());
   $('dlg').addEventListener('click', (e) => { if (e.target === $('dlg')) $('dlg').close(); });
 
   // ---- Start ----
