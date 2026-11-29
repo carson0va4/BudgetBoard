@@ -24,8 +24,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - name: Syntax check
@@ -48,8 +48,8 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '8.0.x'
       - name: Read version
@@ -84,7 +84,7 @@ jobs:
           "## Budget Board $env:VERSION" >> $env:GITHUB_STEP_SUMMARY
           "- Windows app: ``$($exe.Name)`` ($([math]::Round($exe.Length / 1MB, 1)) MB)" >> $env:GITHUB_STEP_SUMMARY
           "- Browser version: ``BudgetBoard-$env:VERSION.html``" >> $env:GITHUB_STEP_SUMMARY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: BudgetBoard-${{ steps.version.outputs.version }}
           path: out/
@@ -100,8 +100,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
         with:
           path: out
           merge-multiple: true
