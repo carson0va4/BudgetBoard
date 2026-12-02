@@ -8,6 +8,21 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-02
+### Added
+- **Imports mark bills paid.** An imported payment that matches a bill (same shop or category, a similar amount, near the due date) can mark the bill paid and move it to its next due date. Home loan repayments are recognised the same way, split into interest and principal, and the balance goes down. Each match has a tick box so you can turn it off.
+- **Transfers between your own accounts.** A new Transfers category is left out of money in, money out, spending, budgets and charts. Imports spot credit card repayments, transfers to savings or offset, and transfers marked with an account number. Where the other side of the transfer is in the same file, or already in your transactions, both sides are marked. A plain "Transfer to J Smith" stays as spending.
+- **Regular payments.** The Bills page lists payments that repeat weekly, fortnightly, monthly, quarterly or yearly but aren't bills yet. "Add as bill" fills in the name, amount, schedule and next due date and links the past payments; "Not a bill" stops suggesting it.
+- **Monthly summary page.** Money in, money out and what you saved, spending by category against the month before and your budgets, the biggest changes from your usual, the largest purchases, bills paid and still due, loan, super and transfers. Print it or save it as a PDF.
+- **Saved CSV layouts.** Each bank file's columns are remembered by its headings (or column pattern), with a name you choose, and used automatically next time. Manage them in Preferences.
+- **Update check.** Once a day the app asks GitHub for the latest version number and shows a notice when a newer release is out. Turn it off or check now in Preferences; nothing about your budget is sent.
+- A "Matched" filter and count on the import screen, and the import summary lists bills paid, loan repayments and transfers.
+- A "This month vs last month" chart for the chart builder.
+### Changed
+- Category pickers include Transfers. Older data gets the Transfers category automatically.
+- Shop names ignore single stray letters from payment references, so the same shop groups together from month to month.
+- The Windows app allows one outside connection, to GitHub's release information, for the update check.
+
 ## [0.7.2] - 2026-11-30
 ### Changed
 - Overview no longer has a button at the top right; the save status stays. Transactions can still be added from the Recent transactions widget on Overview, or from the Transactions page.
@@ -75,7 +90,8 @@ The first version built and released from this repository, and the first build o
 - A chart builder (bar, line, stacked, doughnut) with a table view for every chart.
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
-[Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/carson0va4/BudgetBoard/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/carson0va4/BudgetBoard/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/carson0va4/BudgetBoard/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.7.0

@@ -135,7 +135,7 @@ const BudgetLogic = (() => {
     const r = spent / limit; return r > 1 ? 'over' : r >= BUDGET_WARN ? 'close' : 'ok';
   }
   function summary(state, today) {
-    const mb = monthBounds(today, 0); const t = totals(state.transactions, mb.from, mb.to);
+    const mb = monthBounds(today, 0); const t = totals(countable(state), mb.from, mb.to);
     const soonEnd = addDays(today, SOON_DAYS);
     const soon = upcomingBills(state.bills, state.loan, today, SOON_DAYS).filter((u) => u.date <= soonEnd);
     const loanMonthly = state.loan && state.loan.enabled ? monthlyEquivalent(state.loan.repayment + (state.loan.extra || 0), state.loan.frequency) : 0;
@@ -162,6 +162,7 @@ const BudgetLogic = (() => {
     loanForecast: { label: 'Home loan balance forecast', types: ['line'], period: false },
     superProjection: { label: 'Super projection to retirement (today’s dollars)', types: ['line'], period: false },
     superHistory: { label: 'Super balance from your statements', types: ['line', 'bar'], period: false },
+    monthCompare: { label: 'This month vs last month, by category', types: ['hbar'], period: false },
   };
   function foldOther(rows) { // rows: [{name, value, slot}] sorted desc; slot 0 folds into Other
     const keep = rows.filter((r) => r.slot > 0); const other = rows.filter((r) => r.slot === 0).reduce((s, r) => s + r.value, 0);
@@ -175,24 +176,24 @@ const BudgetLogic = (() => {
     const catName = (id) => (cats.get(id) || { name: 'Uncategorised' }).name;
     const catSlot = (id) => (cats.get(id) ? cats.get(id).slot : 0);
     if (spec.source === 'cashflow') {
-      const cf = cashflow(state.transactions, today, months);
+      const cf = cashflow(countable(state), today, months);
       return { labels: cf.map((m) => m.label), series: [{ name: 'Money in', slot: 1, values: cf.map((m) => m.moneyIn) }, { name: 'Money out', slot: 2, values: cf.map((m) => m.moneyOut) }] };
     }
     if (spec.source === 'byCategory') {
-      const m = spendByCategory(state.transactions, periodFrom(today, months), monthBounds(today, 0).to);
+      const m = spendByCategory(countable(state), periodFrom(today, months), monthBounds(today, 0).to);
       const rows = foldOther(Object.keys(m).map((id) => ({ name: catName(id), value: m[id], slot: catSlot(id) })).sort((a, b) => b.value - a.value));
       return { labels: rows.map((r) => r.name), perPoint: rows.map((r) => r.slot), series: [{ name: 'Spent', slot: 1, values: rows.map((r) => r.value) }] };
     }
     if (spec.source === 'categoryTrend') {
       const mbs = []; for (let b = months - 1; b >= 0; b--) mbs.push(monthBounds(today, b));
-      const total = spendByCategory(state.transactions, mbs[0].from, mbs[mbs.length - 1].to);
+      const total = spendByCategory(countable(state), mbs[0].from, mbs[mbs.length - 1].to);
       const ids = Object.keys(total).filter((id) => catSlot(id) > 0 && (cats.get(id) || {}).kind !== 'loan').sort((a, b) => total[b] - total[a]).slice(0, 5)
         .sort((a, b) => catSlot(a) - catSlot(b));
-      const per = mbs.map((mb) => spendByCategory(state.transactions, mb.from, mb.to));
+      const per = mbs.map((mb) => spendByCategory(countable(state), mb.from, mb.to));
       return { labels: mbs.map((mb) => mb.label), series: ids.map((id) => ({ name: catName(id), slot: catSlot(id), values: per.map((p) => p[id] || 0) })) };
     }
     if (spec.source === 'budgetVsActual') {
-      const mb = monthBounds(today, 0); const m = spendByCategory(state.transactions, mb.from, mb.to);
+      const mb = monthBounds(today, 0); const m = spendByCategory(countable(state), mb.from, mb.to);
       const cs = state.categories.filter((c) => c.kind === 'spend' && c.limit > 0);
       return { labels: cs.map((c) => c.name), perPoint: cs.map((c) => c.slot), perPointSeries: 1, series: [{ name: 'Budget', slot: -1, values: cs.map((c) => c.limit) }, { name: 'Spent', slot: 1, values: cs.map((c) => m[c.id] || 0) }] };
     }
@@ -224,6 +225,12 @@ const BudgetLogic = (() => {
         { name: 'Returns 2% higher', slot: -1, dash: true, values: pick(hi) },
         { name: 'ASFA comfortable', slot: 4, dash: true, thin: true, values: mid.rows.map(() => (real ? asfa : null)) },
       ].filter((x) => x.values.some((v) => v != null)) };
+    }
+    if (spec.source === 'monthCompare') {
+      const key = /^\d{4}-\d{2}$/.test(spec.month || '') ? spec.month : String(today).slice(0, 7);
+      const ms = monthlySummary(state, key, today); const rows = ms.categories.slice(0, 10);
+      return { labels: rows.map((r) => r.name), perPoint: rows.map((r) => catSlot(r.categoryId)), perPointSeries: 1,
+        series: [{ name: 'Month before', slot: -1, values: rows.map((r) => r.was) }, { name: 'This month', slot: 1, values: rows.map((r) => r.now) }] };
     }
     if (spec.source === 'superHistory') {
       const h = superHistory(state.super);
@@ -443,7 +450,7 @@ const BudgetLogic = (() => {
   function merchantKey(desc) {
     return String(desc || '').toLowerCase()
       .replace(/\b\d{1,2}[/.-]\d{1,2}([/.-]\d{2,4})?\b/g, ' ').replace(/x{2,}\d+/g, ' ').replace(/#\S*/g, ' ').replace(/\*/g, ' ')
-      .replace(/[^a-z& ]+/g, ' ').replace(NOISE, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 3).join(' ');
+      .replace(/[^a-z& ]+/g, ' ').replace(NOISE, ' ').replace(/\s+/g, ' ').trim().split(' ').filter((w) => w.length > 1).slice(0, 3).join(' ');
   }
   // The pattern a remembered rule uses: the merchant's first word, or first two when the first is short.
   function rulePatternFor(desc) {
@@ -492,16 +499,215 @@ const BudgetLogic = (() => {
     if (amount > 0 && ctx.catIds.has('income')) return { categoryId: 'income', source: 'keyword', why: 'Money in' };
     return { categoryId: null, source: 'none', why: 'Not sure' };
   }
-  // Builds the review list: a category for every row, and duplicates of transactions you already have flagged and left out.
+  // ---- Transfers between your own accounts ----
+  // Transactions in a "transfer" category (default: Transfers) are left out of money in/out, spending, budgets and charts.
+  function transferIds(state) { return new Set(state.categories.filter((c) => c.kind === 'transfer').map((c) => c.id)); }
+  function countable(state) { const ids = transferIds(state); return ids.size ? state.transactions.filter((t) => !ids.has(t.categoryId)) : state.transactions; }
+  // Clear signs of moving money between your own accounts or paying off your own card.
+  const TRANSFER_STRONG = ['own account', 'to savings', 'from savings', 'savings transfer', 'to offset', 'from offset', 'credit card payment', 'card repayment',
+    'payment received thank you', 'payment thank you', 'thank you payment', 'payment received', 'cc payment', 'linked account'];
+  // "Transfer to …" alone is often paying someone else, so it only counts with an account sign or a matching amount on the other side.
+  const TRANSFER_WEAK = ['transfer to', 'transfer from', 'tfr to', 'tfr from', 'internet transfer', 'online transfer', 'netbank transfer', 'mobile transfer', 'osko to', 'osko from'];
+  const accountSign = (desc) => /\bx{2,}\d{3,}\b|\bsavings\b|\boffset\b|\baccount\b|\bacc\b|\bbsb\b/i.test(String(desc));
+  const looksLikeTransfer = (desc) => TRANSFER_STRONG.some((w) => wordHas(desc, w)) || (TRANSFER_WEAK.some((w) => wordHas(desc, w)) && accountSign(desc));
+  const mentionsTransfer = (desc) => looksLikeTransfer(desc) || TRANSFER_WEAK.some((w) => wordHas(desc, w));
+  const TRANSFER_DAYS = 3;   // a matching opposite amount within this many days counts as the other side of a transfer
+
+  // ---- Matching imported rows to bills and loan repayments ----
+  const BILL_WINDOW_DAYS = 10;   // how early or late a bill payment can be and still match (3 days for weekly bills)
+  function billWords(b) { return [rulePatternFor(b.name)].filter((w) => w && w.length >= 3); }
+  function amountClose(a, b, pct, min) { return Math.abs(Math.abs(a) - Math.abs(b)) <= Math.max(min, Math.abs(b) * pct); }
+
+  // ---- Remembered CSV layouts ----
+  // A file's "signature": its heading row, or for files without headings, the number and kind of columns.
+  function csvSignature(rows, map) {
+    if (map.hasHeader && rows.length) return ('h:' + rows[0].map((h) => String(h).toLowerCase().replace(/\s+/g, ' ').trim()).join('|')).slice(0, 500);
+    const body = rows.slice(0, 10); const kinds = [];
+    for (let c = 0; c < map.width; c++) {
+      const vals = body.map((r) => r[c] || '');
+      const k = vals.filter((v) => isDateCell(v)).length > vals.length / 2 ? 'D' : vals.filter((v) => Number.isFinite(parseAmount(v)) && /\d/.test(v)).length > vals.length / 2 ? 'N' : vals.filter((v) => v === '').length > vals.length / 2 ? 'E' : 'T';
+      kinds.push(k);
+    }
+    return 'n:' + map.width + ':' + kinds.join('');
+  }
+  function findProfile(state, signature) { return (state.importProfiles || []).find((p) => p.signature === signature) || null; }
+  const MAP_KEYS = ['hasHeader', 'date', 'desc', 'amount', 'debit', 'credit', 'mode', 'order', 'outPositive', 'width'];
+  function cleanMap(m) {
+    const n = (v) => { const x = Math.round(Number(v)); return Number.isFinite(x) && x >= -1 && x < 200 ? x : -1; };
+    return { hasHeader: !!m.hasHeader, date: Math.max(0, n(m.date)), desc: Math.max(0, n(m.desc)), amount: n(m.amount), debit: n(m.debit), credit: n(m.credit),
+      mode: m.mode === 'split' ? 'split' : 'single', order: m.order === 'mdy' ? 'mdy' : 'dmy', outPositive: !!m.outPositive, width: Math.max(1, Math.min(200, n(m.width))) };
+  }
+
+  // Builds the review list: a category for every row, duplicates and transfers flagged, and bill or loan payments matched.
   function prepareImport(state, items) {
     const ctx = categoriseContext(state);
+    const tIds = transferIds(state); const transferCat = [...tIds][0] || null;
     const existing = new Set(state.transactions.map((t) => t.date + '|' + round2(t.amount).toFixed(2) + '|' + merchantKey(t.description)));
-    return items.map((it, i) => {
+    const rows = items.map((it, i) => {
       const c = categorise(state, ctx, it.description, it.amount);
       const dup = existing.has(it.date + '|' + it.amount.toFixed(2) + '|' + merchantKey(it.description));
-      return Object.assign({ key: 'r' + i, merchant: merchantKey(it.description), include: !dup, duplicate: dup, manual: false }, it, c);
+      const row = Object.assign({ key: 'r' + i, merchant: merchantKey(it.description), include: !dup, duplicate: dup, manual: false }, it, c);
+      if (transferCat && c.source !== 'rule' && looksLikeTransfer(it.description)) Object.assign(row, { categoryId: transferCat, source: 'transfer', why: 'Looks like a transfer between your accounts' });
+      return row;
     });
+    if (transferCat) {
+      // Pair a transfer-looking row with the opposite amount within a few days, in this file or already saved.
+      const pool = rows.filter((r) => !r.duplicate).map((r) => ({ row: r, date: r.date, amount: r.amount, desc: r.description }))
+        .concat(state.transactions.map((t) => ({ tx: t, date: t.date, amount: t.amount, desc: t.description })));
+      for (const r of rows) {
+        if (r.duplicate || r.source === 'rule') continue;
+        const mate = pool.find((p) => p.row !== r && round2(p.amount + r.amount) === 0 && Math.abs(daysBetween(p.date, r.date)) <= TRANSFER_DAYS && (mentionsTransfer(r.description) || mentionsTransfer(p.desc)) && !(p.tx && p.tx.billId) && !(p.tx && p.tx.loan));
+        if (!mate) continue;
+        Object.assign(r, { categoryId: transferCat, source: 'transfer', why: 'Transfer: matches ' + (r.amount < 0 ? 'money in' : 'money out') + ' of the same amount on ' + mate.date });
+        if (mate.row && mate.row.source !== 'rule' && mate.row.source !== 'transfer') Object.assign(mate.row, { categoryId: transferCat, source: 'transfer', why: 'Transfer: matches the other side on ' + r.date });
+        if (mate.tx && !tIds.has(mate.tx.categoryId)) r.pairTxId = mate.tx.id;
+      }
+    }
+    // Bills and the home loan: walk money-out rows in date order, moving each bill's due date on as it's matched.
+    const due = new Map(state.bills.filter((b) => parseDate(b.nextDue)).map((b) => [b.id, b.nextDue]));
+    let loanDue = state.loan && state.loan.enabled && parseDate(state.loan.nextDue) ? state.loan.nextDue : null;
+    const order = rows.filter((r) => !r.duplicate && r.amount < 0 && r.source !== 'transfer').sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    for (const r of order) {
+      if (loanDue && state.loan.repayment > 0) {
+        const l = state.loan; const pay = l.repayment + (l.extra || 0);
+        const named = l.categoryId && (r.categoryId === l.categoryId || wordHas(r.description, 'home loan') || wordHas(r.description, 'mortgage') || wordHas(r.description, 'loan repayment'));
+        if (named && amountClose(r.amount, pay, 0.02, 5) && Math.abs(daysBetween(loanDue, r.date)) <= 7) {
+          Object.assign(r, { loanPayment: true, payLoan: true, loanDue, categoryId: l.categoryId, source: r.source === 'rule' || r.source === 'manual' ? r.source : 'bill', why: 'Home loan repayment due ' + loanDue });
+          loanDue = advance(loanDue, l.frequency); continue;
+        }
+      }
+      let best = null;
+      for (const b of state.bills) {
+        let d = due.get(b.id); if (!d) continue;
+        const win = b.frequency === 'weekly' ? 3 : BILL_WINDOW_DAYS;
+        for (let i = 0; i < 24 && d && daysBetween(d, r.date) > win && b.frequency !== 'once'; i++) d = advance(d, b.frequency);  // bills not marked paid for a while
+        if (!d || Math.abs(daysBetween(d, r.date)) > win) continue;
+        const byName = billWords(b).some((w) => wordHas(r.description, w));
+        const byCat = !byName && b.categoryId && r.categoryId === b.categoryId && amountClose(r.amount, b.amount, 0.05, 2);
+        if (!(byName && amountClose(r.amount, b.amount, 0.15, 5)) && !byCat) continue;
+        const score = (byName ? 2 : 1) - Math.abs(Math.abs(r.amount) - b.amount) / Math.max(1, b.amount) - Math.abs(daysBetween(d, r.date)) / 100;
+        if (!best || score > best.score) best = { b, d, score };
+      }
+      if (!best) continue;
+      const keepCat = r.source === 'rule' || r.source === 'manual';
+      Object.assign(r, { billId: best.b.id, billName: best.b.name, billDue: best.d, payBill: true, categoryId: keepCat ? r.categoryId : (best.b.categoryId || r.categoryId), source: keepCat ? r.source : 'bill', why: 'Pays your bill “' + best.b.name + '” due ' + best.d });
+      due.set(best.b.id, best.b.frequency === 'once' ? null : advance(best.d, best.b.frequency));
+    }
+    return rows;
   }
+
+  // Saves a reviewed import: adds the ticked rows, marks matched bills and loan repayments paid, links transfer pairs, saves rules and the layout.
+  function applyImport(state, rows, opts) {
+    const o = opts || {}; const newId = o.newId || ((p) => p + Math.random().toString(36).slice(2, 10));
+    const tIds = transferIds(state); const transferCat = [...tIds][0] || null;
+    const out = { added: 0, billsPaid: 0, loanPaid: 0, transfers: 0, rules: 0 };
+    const take = rows.filter((r) => r.include).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    for (const r of take) {
+      const t = { id: newId('t'), date: r.date, description: r.description, amount: r.amount, categoryId: r.categoryId || null };
+      if (r.payBill && r.billId) {
+        const b = state.bills.find((x) => x.id === r.billId);
+        if (b) { t.billId = b.id; const next = b.frequency === 'once' ? null : advance(r.billDue, b.frequency); if (!b.nextDue || (next && next > b.nextDue)) b.nextDue = next; out.billsPaid++; }
+      }
+      if (r.payLoan && r.loanPayment && state.loan && state.loan.enabled) {
+        const p = applyRepayment(state.loan, -r.amount);
+        t.loan = { interest: p.interest, principal: p.principal }; state.loan.balance = p.balanceAfter;
+        const next = advance(r.loanDue, state.loan.frequency); if (!state.loan.nextDue || next > state.loan.nextDue) state.loan.nextDue = next; out.loanPaid++;
+      }
+      if (tIds.has(t.categoryId)) out.transfers++;
+      if (r.pairTxId && transferCat && tIds.has(t.categoryId)) { const mate = state.transactions.find((x) => x.id === r.pairTxId); if (mate) mate.categoryId = transferCat; }
+      state.transactions.push(t); out.added++;
+    }
+    state.bills = state.bills.filter((b) => b.frequency !== 'once' || b.nextDue);
+    state.rules = state.rules || [];
+    for (const r of o.rules || []) { const ex = state.rules.find((x) => x.pattern === r.pattern); if (ex) ex.categoryId = r.categoryId; else state.rules.push({ id: newId('r'), pattern: r.pattern, categoryId: r.categoryId }); out.rules++; }
+    if (o.layout && o.layout.signature) {
+      state.importProfiles = state.importProfiles || [];
+      const ex = state.importProfiles.find((p) => p.signature === o.layout.signature);
+      const prof = { signature: o.layout.signature, name: String(o.layout.name || 'Bank file').slice(0, 40), map: cleanMap(o.layout.map), lastUsed: o.today || null };
+      if (ex) Object.assign(ex, prof); else state.importProfiles.push(Object.assign({ id: newId('p') }, prof));
+    }
+    state.transactions.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    return out;
+  }
+
+  // ---- Regular payments that aren't bills yet ----
+  const RECUR = [
+    { freq: 'weekly', min: 6, max: 8, need: 4 }, { freq: 'fortnightly', min: 13, max: 15, need: 4 }, { freq: 'monthly', min: 27, max: 33, need: 3 },
+    { freq: 'quarterly', min: 85, max: 96, need: 3 }, { freq: 'yearly', min: 355, max: 375, need: 2 },
+  ];
+  function findRecurring(state, today) {
+    const skipCats = new Set(state.categories.filter((c) => c.kind !== 'spend').map((c) => c.id));
+    const dismissed = new Set((state.dismissed && state.dismissed.recurring) || []);
+    const billKeys = new Set(state.transactions.filter((t) => t.billId).map((t) => merchantKey(t.description)));
+    const groups = new Map();
+    for (const t of state.transactions) {
+      if (t.amount >= 0 || t.billId || t.loan || skipCats.has(t.categoryId)) continue;
+      const k = merchantKey(t.description); if (!k || billKeys.has(k) || dismissed.has(k)) continue;
+      if (state.bills.some((b) => billWords(b).some((w) => wordHas(t.description, w)))) continue;
+      if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t);
+    }
+    const out = [];
+    for (const [k, list] of groups) {
+      const byDay = new Map(); for (const t of list) if (!byDay.has(t.date)) byDay.set(t.date, t);
+      const txs = [...byDay.values()].sort((a, b) => (a.date < b.date ? -1 : 1)); if (txs.length < 2) continue;
+      const gaps = []; for (let i = 1; i < txs.length; i++) gaps.push(daysBetween(txs[i - 1].date, txs[i].date));
+      const sorted = gaps.slice().sort((a, b) => a - b); const med = sorted[Math.floor(sorted.length / 2)];
+      const kind = RECUR.find((r) => med >= r.min && med <= r.max); if (!kind || txs.length < kind.need) continue;
+      if (gaps.filter((g) => Math.abs(g - med) <= Math.max(2, med * 0.25)).length < gaps.length * 0.8) continue;
+      const amts = txs.map((t) => -t.amount); const lo = Math.min(...amts), hi = Math.max(...amts); if (hi / lo > 1.25) continue;
+      const last = txs[txs.length - 1];
+      if (daysBetween(last.date, today) > med * 1.6 + 7) continue;   // stopped
+      const cats = {}; for (const t of txs) if (t.categoryId) cats[t.categoryId] = (cats[t.categoryId] || 0) + 1;
+      const amount = round2(-last.amount);
+      let next = advance(last.date, kind.freq); for (let i = 0; i < 60 && next < today; i++) next = advance(next, kind.freq);
+      out.push({ key: k, name: prettyName(last.description), amount, frequency: kind.freq, nextDue: next, lastDate: last.date, count: txs.length,
+        categoryId: Object.keys(cats).sort((a, b) => cats[b] - cats[a])[0] || null, monthly: monthlyEquivalent(amount, kind.freq), txIds: txs.map((t) => t.id) });
+    }
+    return out.sort((a, b) => b.monthly - a.monthly);
+  }
+  function prettyName(desc) {
+    const words = (rulePatternFor(desc) || merchantKey(desc)).split(' ').filter(Boolean);
+    return words.map((w) => (w.length <= 3 && w !== 'the' ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1))).join(' ').slice(0, 60) || 'Regular payment';
+  }
+
+  // ---- Monthly summary ----
+  function monthBoundsKey(key) { const d = parseDate(key + '-01'); const end = new Date(d.getFullYear(), d.getMonth() + 1, 0); return { from: key + '-01', to: iso(end), key }; }
+  function shiftMonth(key, n) { return addMonths(key + '-01', n).slice(0, 7); }
+  function monthlySummary(state, key, today) {
+    const mb = monthBoundsKey(key); const prev = monthBoundsKey(shiftMonth(key, -1));
+    const txs = countable(state); const tIds = transferIds(state);
+    const cur = totals(txs, mb.from, mb.to), before = totals(txs, prev.from, prev.to);
+    const spend = spendByCategory(txs, mb.from, mb.to), spendPrev = spendByCategory(txs, prev.from, prev.to);
+    const avg = {}; for (let i = 1; i <= 3; i++) { const b = monthBoundsKey(shiftMonth(key, -i)); const s = spendByCategory(txs, b.from, b.to); for (const k of Object.keys(s)) avg[k] = (avg[k] || 0) + s[k] / 3; }
+    const cats = new Map(state.categories.map((c) => [c.id, c]));
+    const ids = new Set([...Object.keys(spend), ...Object.keys(spendPrev)]);
+    const categories = [...ids].map((id) => { const c = cats.get(id); const now = spend[id] || 0, was = spendPrev[id] || 0;
+      return { categoryId: id === 'null' || id === 'undefined' ? null : id, name: c ? c.name : 'Uncategorised', now, was, change: round2(now - was), avg3: round2(avg[id] || 0), limit: c && c.kind === 'spend' ? c.limit || 0 : 0, status: c && c.kind === 'spend' ? budgetStatus(now, c.limit) : 'none' };
+    }).filter((r) => r.now > 0 || r.was > 0).sort((a, b) => b.now - a.now || b.was - a.was);
+    const changes = categories.filter((r) => (!r.categoryId || (cats.get(r.categoryId) || {}).kind === 'spend') && Math.abs(r.now - r.avg3) >= 20 && r.avg3 > 0).map((r) => Object.assign({ vsAvg: round2(r.now - r.avg3), pct: r.avg3 ? (r.now - r.avg3) / r.avg3 : 0 }, r)).sort((a, b) => Math.abs(b.vsAvg) - Math.abs(a.vsAvg)).slice(0, 4);
+    const inMonth = (t) => t.date >= mb.from && t.date <= mb.to;
+    const largest = txs.filter((t) => inMonth(t) && t.amount < 0 && !t.loan).sort((a, b) => a.amount - b.amount).slice(0, 5);
+    const billsPaid = state.transactions.filter((t) => inMonth(t) && t.billId).map((t) => ({ id: t.id, date: t.date, name: (state.bills.find((b) => b.id === t.billId) || { name: t.description }).name, amount: -t.amount }));
+    const stillDue = upcomingBills(state.bills, null, mb.from, daysBetween(mb.from, mb.to)).filter((u) => u.date >= mb.from && u.date <= mb.to && u.first && (!today || u.date <= today || key >= String(today).slice(0, 7)));
+    const loanTx = state.transactions.filter((t) => inMonth(t) && t.loan);
+    const loan = { paid: round2(loanTx.reduce((s, t) => s - t.amount, 0)), principal: round2(loanTx.reduce((s, t) => s + t.loan.principal, 0)), interest: round2(loanTx.reduce((s, t) => s + t.loan.interest, 0)), count: loanTx.length };
+    const tr = state.transactions.filter((t) => inMonth(t) && tIds.has(t.categoryId) && t.amount < 0);
+    const uncategorised = state.transactions.filter((t) => inMonth(t) && !t.categoryId).length;
+    const hist = superHistory(state.super).filter((h) => h.date <= mb.to);
+    const superNow = hist.length ? hist[hist.length - 1] : null; const superBefore = hist.filter((h) => h.date < mb.from).pop() || null;
+    return { key, from: mb.from, to: mb.to, totals: cur, previous: before, savingsRate: cur.moneyIn > 0 ? cur.net / cur.moneyIn : null, categories, changes, largest, billsPaid, stillDue, loan,
+      transfers: { count: tr.length, amount: round2(tr.reduce((s, t) => s - t.amount, 0)) }, uncategorised, count: txs.filter(inMonth).length,
+      super: superNow && superBefore && superNow.date >= mb.from ? { from: superBefore.balance, to: superNow.balance, change: round2(superNow.balance - superBefore.balance) } : null };
+  }
+  function monthsWithData(state) { return [...new Set(state.transactions.map((t) => t.date.slice(0, 7)))].sort().reverse(); }
+
+  // ---- Update check ----
+  // Compares version strings like "0.8.0" and "v0.10.1". Returns 1 if a is newer, -1 if older, 0 if the same.
+  function compareVersions(a, b) {
+    const p = (v) => String(v || '').replace(/^v/, '').split('-')[0].split('.').map((x) => parseInt(x, 10) || 0);
+    const x = p(a), y = p(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) > (y[i] || 0)) return 1; if ((x[i] || 0) < (y[i] || 0)) return -1; } return 0;
+  }
+
   function normaliseRules(list, catIds) {
     const seen = new Set();
     return (Array.isArray(list) ? list : []).filter((r) => r && idOk(r.id) && typeof r.pattern === 'string' && catIds.has(r.categoryId)).map((r) => ({ id: r.id, pattern: r.pattern.toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60), categoryId: r.categoryId }))
@@ -519,8 +725,10 @@ const BudgetLogic = (() => {
     const s = o.settings || {};
     const settings = { currency: /^[A-Z]{3}$/.test(s.currency) ? s.currency : 'AUD', monthlyIncome: num(s.monthlyIncome, 0) };
     const categories = (Array.isArray(o.categories) ? o.categories : []).filter((c) => c && idOk(c.id)).slice(0, 60).map((c) => ({
-      id: c.id, name: str(c.name, 40) || 'Unnamed', kind: ['spend', 'income', 'loan'].includes(c.kind) ? c.kind : 'spend', limit: num(c.limit, 0), slot: Math.round(num(c.slot, 0, SLOTS)),
+      id: c.id, name: str(c.name, 40) || 'Unnamed', kind: ['spend', 'income', 'loan', 'transfer'].includes(c.kind) ? c.kind : 'spend', limit: num(c.limit, 0), slot: Math.round(num(c.slot, 0, SLOTS)),
     }));
+    // 0.8.0 added a Transfers category; older data gets one.
+    if (!categories.some((c) => c.kind === 'transfer') && !categories.some((c) => c.id === 'transfer')) categories.push({ id: 'transfer', name: 'Transfers', kind: 'transfer', limit: 0, slot: 0 });
     const catIds = new Set(categories.map((c) => c.id));
     const bills = (Array.isArray(o.bills) ? o.bills : []).filter((b) => b && idOk(b.id)).slice(0, 200).map((b) => ({
       id: b.id, name: str(b.name, 60) || 'Bill', amount: num(b.amount, 0), frequency: FREQS[b.frequency] ? b.frequency : 'monthly',
@@ -555,7 +763,11 @@ const BudgetLogic = (() => {
       .map((h) => ({ id: h.id, date: h.date, balance: round2(num(h.balance, 0, 1e9)), note: str(h.note, 60) }));
     const superState = { profile, overrides: ov, history, returnPreset: SUPER_RETURNS[su.returnPreset] ? su.returnPreset : 'balanced' };
     const rules = normaliseRules(o.rules, catIds);
-    return { version: 1, settings, categories, bills, loan, transactions, charts, super: superState, rules, isExample: !!o.isExample };
+    const importProfiles = (Array.isArray(o.importProfiles) ? o.importProfiles : []).filter((p) => p && idOk(p.id) && typeof p.signature === 'string' && p.map && typeof p.map === 'object').slice(0, 30)
+      .map((p) => ({ id: p.id, signature: p.signature.slice(0, 500), name: str(p.name, 40) || 'Bank file', map: cleanMap(p.map), lastUsed: parseDate(p.lastUsed) ? p.lastUsed : null }));
+    const dz = o.dismissed && typeof o.dismissed === 'object' ? o.dismissed : {};
+    const dismissed = { recurring: (Array.isArray(dz.recurring) ? dz.recurring : []).filter((k) => typeof k === 'string' && /^[a-z& ]{1,60}$/.test(k)).slice(0, 500) };
+    return { version: 1, settings, categories, bills, loan, transactions, charts, super: superState, rules, importProfiles, dismissed, isExample: !!o.isExample };
   }
 
   // ---- Example data (deterministic for a given date) ----
@@ -571,6 +783,7 @@ const BudgetLogic = (() => {
       { id: 'insurance', name: 'Insurance', kind: 'spend', limit: 0, slot: 7 },
       { id: 'health', name: 'Health', kind: 'spend', limit: 0, slot: 8 },
       { id: 'income', name: 'Income', kind: 'income', limit: 0, slot: 0 },
+      { id: 'transfer', name: 'Transfers', kind: 'transfer', limit: 0, slot: 0 },
     ];
   }
   function defaultCharts() {
@@ -584,7 +797,7 @@ const BudgetLogic = (() => {
   function emptyState() {
     return { version: 1, settings: { currency: 'AUD', monthlyIncome: 0 }, categories: defaultCategories(), bills: [],
       loan: { enabled: false, name: 'Home loan', balance: 0, originalBalance: 0, rate: 6, frequency: 'fortnightly', repayment: 0, offset: 0, extra: 0, nextDue: null, categoryId: 'loan', photo: null },
-      transactions: [], charts: defaultCharts(), super: { profile: null, overrides: {}, history: [], returnPreset: 'balanced' }, rules: [], isExample: false };
+      transactions: [], charts: defaultCharts(), super: { profile: null, overrides: {}, history: [], returnPreset: 'balanced' }, rules: [], importProfiles: [], dismissed: { recurring: [] }, isExample: false };
   }
   const EXAMPLE_LIMITS = { groceries: 900, transport: 350, eating: 300, health: 150 };
   function exampleState(today) {
@@ -594,6 +807,9 @@ const BudgetLogic = (() => {
     const tx = (date, description, amount, categoryId, extra) => { if (date <= today) st.transactions.push(Object.assign({ id: 't' + (++n), date, description, amount: round2(amount), categoryId }, extra || {})); };
     // Salary, fortnightly
     for (let d = addDays(start, 3); d <= today; d = addDays(d, 14)) tx(d, 'Salary — Brightwater Pty Ltd', 3850, 'income');
+    // Monthly transfer to savings (left out of spending) and a subscription that isn't set up as a bill yet
+    for (let d = addDays(start, 4); d <= today; d = addMonths(d, 1)) { tx(d, 'Transfer to Savings xx4421', -600, 'transfer'); tx(d, 'Transfer from Everyday xx1187', 600, 'transfer'); }
+    for (let d = addDays(start, 17); d <= today; d = addMonths(d, 1)) tx(d, 'SPOTIFY P1A2B3 SYDNEY', -13.99, 'subs');
     // Weekly-ish spending
     for (let d = start; d <= today; d = addDays(d, 1)) {
       const dow = parseDate(d).getDay();
@@ -647,6 +863,6 @@ const BudgetLogic = (() => {
 
   return { FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
     round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, cashflow, budgetStatus, summary,
-    nextSlot, chartData, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, IMPORT_MAX_ROWS, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, superRates, superAge, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, defaultCategories, toCSV };
+    nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, cleanMap, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, monthBoundsKey, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, IMPORT_MAX_ROWS, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, superRates, superAge, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, defaultCategories, toCSV };
 })();
 if (typeof module !== 'undefined') module.exports = BudgetLogic;

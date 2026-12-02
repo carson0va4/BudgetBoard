@@ -110,3 +110,110 @@ test('chart data for every source', () => {
     assert.ok(d && Array.isArray(d.labels) && Array.isArray(d.series), src);
   }
 });
+
+// ---- 0.8.0: transfers, bill matching, saved layouts, regular payments, monthly summary, update check ----
+function stateWithDates() {
+  const s = L.exampleState(TODAY); s.isExample = false;
+  const bill = (name) => s.bills.find((b) => b.name === name);
+  return { s, bill };
+}
+
+test('transfers are left out of totals and spending', () => {
+  const s = L.exampleState(TODAY);
+  const all = s.transactions.filter((t) => t.date.startsWith('2026-11'));
+  const tr = all.filter((t) => t.categoryId === 'transfer');
+  assert.ok(tr.length >= 2, 'example data has transfers');
+  const counted = L.totals(L.countable(s), '2026-11-01', '2026-11-30');
+  const raw = L.totals(s.transactions, '2026-11-01', '2026-11-30');
+  assert.equal(L.round2(raw.moneyOut - counted.moneyOut), L.round2(tr.filter((t) => t.amount < 0).reduce((a, t) => a - t.amount, 0)));
+  assert.equal(L.spendByCategory(L.countable(s), '2026-11-01', '2026-11-30').transfer, undefined);
+});
+
+test('transfer detection: own accounts yes, paying someone no', () => {
+  assert.equal(L.looksLikeTransfer('TRANSFER TO XX4421 NETBANK'), true);
+  assert.equal(L.looksLikeTransfer('CREDIT CARD PAYMENT THANK YOU'), true);
+  assert.equal(L.looksLikeTransfer('Transfer to Savings'), true);
+  assert.equal(L.looksLikeTransfer('INTERNET TRANSFER TO J SMITH'), false);
+  assert.equal(L.looksLikeTransfer('WOOLWORTHS 1234'), false);
+  const { s } = stateWithDates();
+  const prep = L.prepareImport(s, [
+    { line: 1, date: '2026-12-01', description: 'CREDIT CARD PAYMENT', amount: -900 },
+    { line: 2, date: '2026-12-02', description: 'PAYMENT RECEIVED - THANK YOU', amount: 900 },
+    { line: 3, date: '2026-12-01', description: 'INTERNET TRANSFER TO J SMITH', amount: -50 },
+  ]);
+  assert.deepEqual(prep.map((p) => p.categoryId === 'transfer'), [true, true, false]);
+});
+
+test('imported payments mark bills and loan repayments paid', () => {
+  const { s, bill } = stateWithDates();
+  const inet = bill('Internet'); const due = inet.nextDue; const loanDue = s.loan.nextDue; const bal = s.loan.balance;
+  const prep = L.prepareImport(s, [
+    { line: 1, date: L.addDays(due, -2), description: 'AUSSIE BROADBAND 4431', amount: -85 },
+    { line: 2, date: loanDue, description: 'HOME LOAN REPAYMENT', amount: -s.loan.repayment },
+    { line: 3, date: due, description: 'BUNNINGS 552', amount: -85 },
+  ]);
+  assert.equal(prep[0].billId, inet.id, 'matched by category and amount');
+  assert.equal(prep[1].loanPayment, true);
+  assert.equal(prep[2].billId, undefined, 'a different shop in another category is not the bill');
+  prep[2].include = false;
+  const res = L.applyImport(s, prep, { today: TODAY, newId: (p) => p + Math.random().toString(36).slice(2, 8) });
+  assert.deepEqual([res.added, res.billsPaid, res.loanPaid], [2, 1, 1]);
+  assert.equal(inet.nextDue, L.advance(due, 'monthly'));
+  assert.equal(s.loan.nextDue, L.advance(loanDue, s.loan.frequency));
+  assert.ok(s.loan.balance < bal);
+  assert.ok(s.transactions.some((t) => t.billId === inet.id && t.description === 'AUSSIE BROADBAND 4431'));
+  // Unticking "mark paid" leaves the bill alone
+  const { s: s2, bill: bill2 } = stateWithDates(); const d2 = bill2('Internet').nextDue;
+  const p2 = L.prepareImport(s2, [{ line: 1, date: d2, description: 'AUSSIE BROADBAND', amount: -85 }]); p2[0].payBill = false;
+  L.applyImport(s2, p2, {}); assert.equal(bill2('Internet').nextDue, d2);
+});
+
+test('CSV layouts are remembered by their headings', () => {
+  const rows = L.parseCSV('Date,Amount,Description\n01/12/2026,-5.00,"COFFEE"\n');
+  const map = L.guessMapping(rows); const sig = L.csvSignature(rows, map);
+  assert.equal(sig, 'h:date|amount|description');
+  const { s } = stateWithDates();
+  L.applyImport(s, [], { layout: { signature: sig, name: 'My bank', map: Object.assign({}, map, { order: 'mdy' }) }, today: TODAY });
+  const p = L.findProfile(s, sig);
+  assert.equal(p.name, 'My bank'); assert.equal(p.map.order, 'mdy');
+  const headerless = L.parseCSV('01/12/2026,-5.00,COFFEE,100.00\n02/12/2026,-6.00,TEA,94.00\n');
+  assert.equal(L.csvSignature(headerless, L.guessMapping(headerless)), 'n:4:DNTN');
+  const n = L.normaliseState(JSON.parse(JSON.stringify(s)));
+  assert.equal(n.importProfiles.length, 1);
+  assert.equal(L.normaliseState({ importProfiles: [{ id: 'x', signature: 's', map: { date: 'evil', mode: 'bad' } }] }).importProfiles[0].map.mode, 'single');
+});
+
+test('regular payments that are not bills are found, and can be dismissed', () => {
+  const s = L.exampleState(TODAY);
+  const found = L.findRecurring(s, TODAY);
+  assert.deepEqual(found.map((r) => [r.name, r.frequency, r.amount]), [['Spotify', 'monthly', 13.99]]);
+  assert.ok(found[0].nextDue >= TODAY);
+  s.dismissed.recurring.push(found[0].key);
+  assert.equal(L.findRecurring(s, TODAY).length, 0);
+});
+
+test('monthly summary adds up', () => {
+  const s = L.exampleState(TODAY);
+  const m = L.monthlySummary(s, '2026-11', TODAY);
+  const t = L.totals(L.countable(s), '2026-11-01', '2026-11-30');
+  assert.deepEqual(m.totals, t);
+  assert.equal(L.round2(m.categories.reduce((a, c) => a + c.now, 0)), t.moneyOut);
+  assert.ok(m.billsPaid.length > 0 && m.loan.count === 2 && m.transfers.count === 1);
+  assert.ok(m.largest.length === 5 && m.largest[0].amount <= m.largest[4].amount);
+  assert.ok(L.monthsWithData(s).includes('2026-11'));
+  const d = L.chartData(s, { source: 'monthCompare', month: '2026-11' }, TODAY);
+  assert.equal(d.series.length, 2);
+});
+
+test('version comparison for the update check', () => {
+  assert.equal(L.compareVersions('v0.8.0', '0.7.2'), 1);
+  assert.equal(L.compareVersions('0.10.0', '0.9.9'), 1);
+  assert.equal(L.compareVersions('v0.8.0', '0.8.0'), 0);
+  assert.equal(L.compareVersions('0.7.2', '0.8.0'), -1);
+});
+
+test('older saved data gains a Transfers category', () => {
+  const old = L.normaliseState({ categories: [{ id: 'groceries', name: 'Groceries', kind: 'spend' }] });
+  assert.ok(old.categories.some((c) => c.kind === 'transfer'));
+  assert.deepEqual(old.dismissed, { recurring: [] });
+});

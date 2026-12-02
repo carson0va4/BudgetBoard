@@ -248,6 +248,28 @@ body.on-import #toast { bottom: 96px; }
 }
 code { font-size: 13px; background: var(--surface-2); border: 1px solid var(--grid); border-radius: 5px; padding: 1px 6px; }
 
+/* Import matches */
+.check.match { margin-top: 4px; font-size: 13px; color: var(--ink-2); }
+.banner.update { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+a.btn { text-decoration: none; }
+.print-only { display: none; }
+
+/* Printing (Monthly summary → Print or save as PDF) */
+@media print {
+  :root, :root[data-theme="dark"] {
+    --bg: #ffffff; --surface: #ffffff; --surface-2: #f4f6f5; --ink: #111; --ink-2: #333; --ink-3: #555; --ink-4: #999; --line: #ccc; --grid: #e3e3e3;
+    --good: #0a7a0a; --bad: #b42323; --warn-ink: #7a4d00; color-scheme: light;
+  }
+  body { background: #fff; }
+  .shell { display: block; }
+  .side, .top-actions, #pageActions, #banner, #toast, .no-print, .import-bar, details.tableview { display: none !important; }
+  .print-only { display: block; }
+  .main { padding: 0; }
+  .card, .tile { break-inside: avoid; box-shadow: none; }
+  .grid { grid-template-columns: 1fr 1fr; }
+  a { color: inherit; text-decoration: none; }
+}
+
 /* Banner */
 .banner { display: flex; gap: 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 12px 16px; border-radius: var(--radius); border: 1px solid color-mix(in srgb, var(--warn) 55%, var(--line)); background: color-mix(in srgb, var(--warn) 9%, var(--surface)); }
 .banner p { max-width: 70ch; }
@@ -260,6 +282,7 @@ dialog::backdrop { background: rgb(8 14 13 / .45); }
 .field { display: grid; gap: 5px; font-size: 13.5px; color: var(--ink-2); }
 .field small { color: var(--ink-3); font-size: 12.5px; }
 .field input, .field select { width: 100%; font-size: 15px; color: var(--ink); }
+.field input[type="checkbox"] { width: auto; }
 .field-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
 .form-error { color: var(--bad); font-size: 13.5px; min-height: 0; }
@@ -298,6 +321,7 @@ dialog::backdrop { background: rgb(8 14 13 / .45); }
       <a href="#loan" data-page="loan"><span class="nav-dot"></span>Home loan</a>
       <a href="#super" data-page="super"><span class="nav-dot"></span>Super</a>
       <a href="#spending" data-page="spending"><span class="nav-dot"></span>Spending</a>
+      <a href="#summary" data-page="summary"><span class="nav-dot"></span>Monthly summary</a>
       <a href="#preferences" data-page="preferences"><span class="nav-dot"></span>Preferences</a>
     </nav>
     <div class="side-foot"><span id="sideSave"></span><span>Tip: every widget reads the same ledger, so paying a bill updates spending, totals and charts at once.</span><span id="sideVersion"></span></div>

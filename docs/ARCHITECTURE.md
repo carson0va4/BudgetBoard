@@ -24,7 +24,7 @@ tools/release_notes.py       Takes one version's section from CHANGELOG.md for t
 
 The whole interface is one HTML page. `ui/build.py` builds it into `src/BudgetBoard/ui/index.html`, which is:
 
-- embedded in `BudgetBoard.exe` and served by the window at `https://budgetboard.example/` (the app answers that address itself; it never reaches the internet), with a strict Content Security Policy;
+- embedded in `BudgetBoard.exe` and served by the window at `https://budgetboard.example/` (the app answers that address itself; it never reaches the internet), with a strict Content Security Policy whose only outside connection is `https://api.github.com` for the update check;
 - shipped in each release as `BudgetBoard-<version>.html` for Edge or Chrome.
 
 `app.js` checks for `window.chrome.webview`. In the Windows app it saves through the host; in a browser it saves to a data file you pick (File System Access API, with the file handle remembered in IndexedDB), plus a localStorage copy. In both, the copy with the newer `savedAt` wins.
@@ -32,7 +32,9 @@ The whole interface is one HTML page. `ui/build.py` builds it into `src/BudgetBo
 ## Data
 
 Everything is one JSON object, checked field by field by `normaliseState` in `logic.js` whenever it's loaded or imported:
-`settings`, `categories` (each with a fixed colour slot), `bills`, `loan` (including `photo`, a JPEG/PNG/WebP data URL), `transactions`, `charts`, `super` (`profile`, `overrides`, `history`, `returnPreset`) and `rules` (category rules for CSV import).
+`settings`, `categories` (each with a fixed colour slot; kinds `spend`, `income`, `loan`, `transfer`), `bills`, `loan` (including `photo`, a JPEG/PNG/WebP data URL), `transactions` (`billId` links a payment to a bill, `loan` holds interest/principal), `charts`, `super` (`profile`, `overrides`, `history`, `returnPreset`), `rules` (category rules for CSV import), `importProfiles` (saved CSV layouts) and `dismissed.recurring` (merchant keys not to suggest as bills).
+
+Transactions in a `transfer` category are left out of every total: aggregates go through `countable(state)`.
 
 ## Messages between the page and the Windows host
 
@@ -46,13 +48,23 @@ On close, the host sends `flush`, the page saves anything pending and answers `f
 
 ## CSV import
 
-`parseCSV` → `guessMapping` (header, columns, date order, sign) → `rowsToItems` → `prepareImport`, which picks a category for each row and flags duplicates. Categories are chosen in this order:
+`parseCSV` → `guessMapping` (header, columns, date order, sign), or a saved layout found by `csvSignature` → `rowsToItems` → `prepareImport` → review → `applyImport`.
+
+`prepareImport` picks a category for each row, flags duplicates, marks transfers (strong words such as "credit card payment" or "to savings"; weak words such as "transfer to" only with an account sign or an opposite amount within 3 days, in the file or already saved), and walks money-out rows in date order to match bill payments (name or category, amount within 15%/5%, within 10 days of the due date, 3 for weekly bills) and loan repayments (amount within 2%, within 7 days). `applyImport` adds the ticked rows, moves matched bills and the loan on, applies loan repayments, marks a saved transfer partner, and saves rules and the layout.
+
+Categories are chosen in this order:
 
 1. Your rules (`state.rules`; the longest matching pattern wins).
 2. Your bills (money out).
 3. History: the category used most for the same `merchantKey`.
 4. `MERCHANT_WORDS`: common Australian merchants, mapped to the default categories.
 5. Money in → Income; otherwise uncategorised.
+
+## Regular payments, monthly summary, update check
+
+- `findRecurring` groups money-out transactions by merchant key, skipping bills, the loan, transfers, income and dismissed merchants. It keeps groups with steady gaps (weekly, fortnightly, monthly, quarterly, yearly), steady amounts (largest no more than 1.25× the smallest) and a recent last payment.
+- `monthlySummary` builds the Monthly summary page and the `monthCompare` chart from `countable` transactions.
+- The update check (`app.js`) fetches `https://api.github.com/repos/carson0va4/BudgetBoard/releases/latest` at most once a day, checks the answer's shape and link, and compares versions with `compareVersions`. State is kept in localStorage, and it can be switched off.
 
 ## Super figures
 

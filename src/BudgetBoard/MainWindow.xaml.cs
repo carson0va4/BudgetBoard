@@ -205,7 +205,7 @@ public partial class MainWindow : Window
         copy.Position = 0;
         e.Response = env.CreateWebResourceResponse(copy, 200, "OK",
             "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n" +
-            "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
+            "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data: blob:; connect-src https://api.github.com; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
     }
 
     void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)

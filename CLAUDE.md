@@ -5,5 +5,7 @@
 - Before pushing, run `node --check ui/*.js`, `node --test tests/ui/logic.test.mjs`, and the Core tests if .NET is available.
 - Logic goes in `ui/logic.js` (pure, no DOM); `normaliseState` must check every new field so old data still loads.
 - User text goes into the page only as text (the `el()` helper), never through `innerHTML`.
+- Totals, spending and charts must use `countable(state)` so transfers between the owner's accounts aren't counted.
+- The Windows app's Content Security Policy allows one outside connection (`https://api.github.com`, for the update check). Don't add others without asking.
 - Never commit budget data, backups or anything personal. Don't write, replace or delete files on the owner's PC without asking first.
 - Australian super figures are in `SUPER_FACTS`, each with a source and the date it was checked. Look them up again before changing them.

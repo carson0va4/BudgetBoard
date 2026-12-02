@@ -21,12 +21,13 @@ It needs the Microsoft Edge WebView2 Runtime, which comes with Windows 11 and al
 ## What it does
 
 - **Overview:** this month's money in and out, what's due in the next 14 days, and widgets for upcoming bills, the home loan, spending against budgets, recent transactions and super.
-- **Transactions:** filter, search, edit, export as CSV, and **import from your bank's CSV**. Every row is sorted into a category automatically for you to check before saving. Your changes become rules for next time.
-- **Bills:** regular payments with due dates. Marking one paid records the transaction and moves the due date on.
+- **Transactions:** filter, search, edit, export as CSV, and **import from your bank's CSV**. Every row is sorted into a category automatically for you to check before saving. Payments that match a bill or loan repayment can mark it paid, and transfers between your own accounts are spotted and left out of spending. Your changes become rules for next time, and each bank's column layout is remembered.
+- **Bills:** regular payments with due dates. Marking one paid records the transaction and moves the due date on. Repeating payments that aren't bills yet are suggested, with one click to add them.
 - **Home loan:** a photo of your home, the balance and payoff date, an extra-repayment slider showing time and interest saved, and repayment history.
 - **Super:** a projection to retirement using current Australian figures, each of which you can set by hand. Also a salary-sacrifice what-if, cap checks, statement balances over time and a "Things to check" list.
 - **Spending:** monthly budgets per category and a monthly plan (income minus loan, bills and budgets).
-- **Charts:** build your own from eight data sources; every chart also has a table view.
+- **Monthly summary:** one month at a glance (in, out, saved, changes, largest purchases, bills, loan, super and transfers), ready to print or save as a PDF.
+- **Charts:** build your own from nine data sources; every chart also has a table view.
 
 ## Your data
 
@@ -38,7 +39,7 @@ It needs the Microsoft Edge WebView2 Runtime, which comes with Windows 11 and al
 | The app's own browser storage | `%LocalAppData%\Budget Board\WebView2` |
 
 The data file is plain JSON, written safely through a temporary file. If it's ever unreadable, the app moves it aside rather than overwriting it.
-Nothing is sent anywhere. The only internet request is for two fonts; without a connection, the app uses Windows' own font.
+Nothing about your budget is sent anywhere. The app makes two kinds of internet request: two fonts (without a connection it uses Windows' own font), and once a day it asks GitHub for the latest version number so it can tell you about updates. Turn that off in Preferences → Your data → Updates.
 The HTML version saves to a data file you choose and asks to reconnect to it once per visit.
 
 **Super figures are general information, not financial advice.** They were checked on 18 Nov 2026 (contribution caps change each July). See `SUPER_FACTS` in `ui/logic.js`.

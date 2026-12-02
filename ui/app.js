@@ -28,6 +28,7 @@
     bills: { title: 'Bills', sub: 'Regular payments and when they fall due. Mark one paid and it’s recorded as a transaction and rolled to its next date.' },
     loan: { title: 'Home loan', sub: 'Balance, repayments and how extra payments or your offset change the payoff date.' },
     super: { title: 'Super', sub: 'Where your super is heading at current Australian rates, what extra contributions would do, and your balance over time.' },
+    summary: { title: 'Monthly summary', sub: 'One month at a glance: what came in, what went out, what changed and which bills were paid. Print it or save it as a PDF.' },
     spending: { title: 'Spending & budgets', sub: 'Monthly limits per category, measured against what you’ve actually spent this month.' },
     preferences: { title: 'Preferences', sub: 'Appearance, currency and your data.' },
   };
@@ -54,7 +55,7 @@
 
   // ---- State ----
   let state = null;
-  const ui = { txMonth: 'all', txCat: 'all', txSearch: '', superReal: true };
+  const ui = { txMonth: 'all', txCat: 'all', txSearch: '', superReal: true, summaryMonth: null };
   let fileHandle = null;                 // FileSystemFileHandle of your data file
   let fileStatus = 'none';               // none | connected | needs-permission | error
   let fileError = null, saving = false, saveQueued = false, saveTimer = null;
@@ -218,11 +219,14 @@
   }
 
   // ---- Change + undo ----
+  let lastUndo = null;
   function commit(mutate, message, opts) {
     const before = serialise();
     mutate(state); sortTx(); persist(); render();
-    if (message) toast(message, opts && opts.noUndo ? null : () => { state = L.normaliseState(JSON.parse(before)); persist(); render(); toast('Undone'); });
+    lastUndo = () => { state = L.normaliseState(JSON.parse(before)); persist(); render(); toast('Undone'); lastUndo = null; };
+    if (message) toast(message, opts && opts.noUndo ? null : lastUndo);
   }
+  function undoLast() { if (lastUndo) lastUndo(); }
   let toastTimer = null;
   function toast(msg, undo) {
     const t = $('toast'); t.replaceChildren(el('span', { text: msg }));
@@ -309,7 +313,7 @@
           { id: 'amount', label: 'Amount', type: 'number', step: '0.01', min: '0', value: t ? Math.abs(t.amount) : '' }],
         { id: 'description', label: 'Description', value: t ? t.description : '', placeholder: 'e.g. Woolworths' },
         [{ id: 'date', label: 'Date', type: 'date', value: t ? t.date : today() },
-          { id: 'categoryId', label: 'Category', type: 'select', value: t ? t.categoryId || '' : (isIn ? 'income' : 'groceries'), options: catOptions(['spend', 'income', 'loan'], true) }],
+          { id: 'categoryId', label: 'Category', type: 'select', value: t ? t.categoryId || '' : (isIn ? 'income' : 'groceries'), options: catOptions(['spend', 'income', 'loan', 'transfer'], true) }],
       ].concat(t && !t.loan && L.rulePatternFor(t.description) ? [{ id: 'remember', label: 'Use this category for “' + L.rulePatternFor(t.description) + '” in future imports', type: 'checkbox', value: false }] : []),
       submit: t ? 'Save' : 'Add',
       danger: t ? { label: 'Delete', onClick: () => deleteTx(t.id) } : null,
@@ -336,15 +340,17 @@
     }, t.loan ? 'Repayment deleted; its principal is back on the loan balance' : 'Transaction deleted');
   }
 
-  function billForm(b) {
+  function billForm(b, preset) {
+    const pr = !b && preset ? preset : null;
     openForm({
-      title: b ? 'Edit bill' : 'Add a bill',
+      title: b ? 'Edit bill' : pr ? 'Add “' + pr.name + '” as a bill' : 'Add a bill',
+      intro: pr ? 'Filled in from ' + pr.count + ' payments in your transactions. Those payments will be linked to the bill.' : null,
       fields: [
-        { id: 'name', label: 'Name', value: b ? b.name : '', placeholder: 'e.g. Electricity' },
-        [{ id: 'amount', label: 'Amount', type: 'number', step: '0.01', min: '0', value: b ? b.amount : '' },
-          { id: 'frequency', label: 'How often', type: 'select', value: b ? b.frequency : 'monthly', options: freqOptions() }],
-        [{ id: 'nextDue', label: 'Next due', type: 'date', value: b ? b.nextDue || '' : today() },
-          { id: 'categoryId', label: 'Category', type: 'select', value: b ? b.categoryId || '' : 'utilities', options: catOptions(['spend'], true) }],
+        { id: 'name', label: 'Name', value: b ? b.name : pr ? pr.name : '', placeholder: 'e.g. Electricity' },
+        [{ id: 'amount', label: 'Amount', type: 'number', step: '0.01', min: '0', value: b ? b.amount : pr ? pr.amount : '' },
+          { id: 'frequency', label: 'How often', type: 'select', value: b ? b.frequency : pr ? pr.frequency : 'monthly', options: freqOptions() }],
+        [{ id: 'nextDue', label: 'Next due', type: 'date', value: b ? b.nextDue || '' : pr ? pr.nextDue : today() },
+          { id: 'categoryId', label: 'Category', type: 'select', value: b ? b.categoryId || '' : pr ? pr.categoryId || '' : 'utilities', options: catOptions(['spend'], true) }],
         { id: 'autopay', label: 'Paid automatically (direct debit)', type: 'checkbox', value: b ? b.autopay : false },
       ],
       submit: b ? 'Save' : 'Add bill',
@@ -355,7 +361,7 @@
         if (!L.parseDate(v.nextDue)) return 'Pick the next due date.';
         const row = { name: v.name.slice(0, 60), amount: L.round2(v.amount), frequency: v.frequency, nextDue: v.nextDue, categoryId: v.categoryId || null, autopay: v.autopay };
         if (b) commit((s) => Object.assign(s.bills.find((x) => x.id === b.id), row), 'Bill updated');
-        else commit((s) => s.bills.push(Object.assign({ id: uid() }, row)), 'Added ' + row.name);
+        else { const id = uid(); commit((s) => { s.bills.push(Object.assign({ id }, row)); if (pr) for (const t of s.transactions) if (pr.txIds.includes(t.id)) t.billId = id; }, 'Added ' + row.name); }
       },
     });
   }
@@ -411,18 +417,18 @@
   function categoryForm(c) {
     openForm({
       title: c ? 'Edit category' : 'Add a category',
-      intro: c && c.kind === 'loan' ? 'This category holds your home loan repayments.' : (!c && L.nextSlot(state.categories) === 0 ? 'All 8 chart colours are taken, so this category shows as “Other” in charts.' : null),
+      intro: c && c.kind === 'loan' ? 'This category holds your home loan repayments.' : c && c.kind === 'transfer' ? 'Money moved between your own accounts, like paying off your credit card or saving. It’s left out of money in, money out, budgets and charts.' : (!c && L.nextSlot(state.categories) === 0 ? 'All 8 chart colours are taken, so this category shows as “Other” in charts.' : null),
       fields: [
         { id: 'name', label: 'Name', value: c ? c.name : '' },
-        [{ id: 'kind', label: 'Used for', type: 'select', value: c ? c.kind : 'spend', options: c && c.kind === 'loan' ? [{ value: 'loan', label: 'Home loan' }] : [{ value: 'spend', label: 'Spending' }, { value: 'income', label: 'Income' }] },
+        [{ id: 'kind', label: 'Used for', type: 'select', value: c ? c.kind : 'spend', options: c && c.kind === 'loan' ? [{ value: 'loan', label: 'Home loan' }] : c && c.kind === 'transfer' ? [{ value: 'transfer', label: 'Transfers between my accounts' }] : [{ value: 'spend', label: 'Spending' }, { value: 'income', label: 'Income' }, { value: 'transfer', label: 'Transfers between my accounts' }] },
           { id: 'limit', label: 'Monthly budget', type: 'number', step: '1', min: '0', value: c ? c.limit || '' : '', hint: 'Blank means no limit.' }],
       ],
-      danger: c && c.kind !== 'loan' ? { label: 'Delete', onClick: () => commit((s) => { s.categories = s.categories.filter((x) => x.id !== c.id); for (const t of s.transactions) if (t.categoryId === c.id) t.categoryId = null; for (const b of s.bills) if (b.categoryId === c.id) b.categoryId = null; s.rules = (s.rules || []).filter((x) => x.categoryId !== c.id); }, 'Deleted ' + c.name + '. Its transactions are now uncategorised.') } : null,
+      danger: c && c.kind !== 'loan' && !(c.kind === 'transfer' && state.categories.filter((x) => x.kind === 'transfer').length < 2) ? { label: 'Delete', onClick: () => commit((s) => { s.categories = s.categories.filter((x) => x.id !== c.id); for (const t of s.transactions) if (t.categoryId === c.id) t.categoryId = null; for (const b of s.bills) if (b.categoryId === c.id) b.categoryId = null; s.rules = (s.rules || []).filter((x) => x.categoryId !== c.id); }, 'Deleted ' + c.name + '. Its transactions are now uncategorised.') } : null,
       onSubmit: (v) => {
         if (!v.name) return 'Give the category a name.';
         if (state.categories.some((x) => x.name.toLowerCase() === v.name.toLowerCase() && (!c || x.id !== c.id))) return 'There’s already a category with that name.';
         const limit = Number.isFinite(v.limit) && v.limit > 0 ? L.round2(v.limit) : 0;
-        if (c) commit((s) => Object.assign(s.categories.find((x) => x.id === c.id), { name: v.name.slice(0, 40), kind: c.kind === 'loan' ? 'loan' : v.kind, limit: v.kind === 'spend' ? limit : 0 }), 'Category updated');
+        if (c) commit((s) => Object.assign(s.categories.find((x) => x.id === c.id), { name: v.name.slice(0, 40), kind: c.kind === 'loan' || c.kind === 'transfer' ? c.kind : v.kind, limit: v.kind === 'spend' ? limit : 0 }), 'Category updated');
         else commit((s) => s.categories.push({ id: uid(), name: v.name.slice(0, 40), kind: v.kind, limit: v.kind === 'spend' ? limit : 0, slot: v.kind === 'income' ? 0 : L.nextSlot(s.categories) }), 'Added ' + v.name);
       },
     });
@@ -473,6 +479,7 @@
     if (spec.source === 'budgetVsActual') return 'Grey bar is the budget; coloured bar is what’s been spent';
     if (spec.source === 'superProjection') return 'Dashed lines show returns 2% lower and higher' + (spec.real === false ? '' : ', and ASFA’s comfortable lump sum');
     if (spec.source === 'superHistory') return '';
+    if (spec.source === 'monthCompare') return 'Grey bar is the month before; coloured bar is this month';
     if (spec.source === 'categoryTrend') return (PERIODS.find((p) => p.value === spec.months) || { label: 'Last ' + spec.months + ' months' }).label + ' · top 5, excluding the home loan';
     const sub = src.period ? (PERIODS.find((p) => p.value === spec.months) || { label: 'Last ' + spec.months + ' months' }).label : src.label;
     return sub === chartTitle(spec) ? '' : sub;
@@ -522,7 +529,7 @@
         responsive: true, maintainAspectRatio: false, animation: reduce ? false : { duration: 350 },
         interaction: t === 'doughnut' ? { mode: 'nearest', intersect: true } : { mode: 'index', intersect: false, axis: t === 'hbar' ? 'y' : 'x' },
         plugins: {
-          legend: { display: t === 'doughnut' || (multi && spec.source !== 'budgetVsActual'), position: t === 'doughnut' ? 'right' : 'bottom', labels: { color: ink2, boxWidth: 9, boxHeight: 9, usePointStyle: true, pointStyle: 'rectRounded', padding: 14 } },
+          legend: { display: t === 'doughnut' || (multi && spec.source !== 'budgetVsActual' && spec.source !== 'monthCompare'), position: t === 'doughnut' ? 'right' : 'bottom', labels: { color: ink2, boxWidth: 9, boxHeight: 9, usePointStyle: true, pointStyle: 'rectRounded', padding: 14 } },
           tooltip: { backgroundColor: css('--ink'), titleColor: surface, bodyColor: surface, padding: 10, cornerRadius: 8, boxPadding: 4,
             callbacks: { label: (ctx) => ' ' + (t === 'doughnut' ? ctx.label : ctx.dataset.label) + ': ' + money(ctx.parsed && typeof ctx.parsed === 'object' ? (t === 'hbar' ? ctx.parsed.x : ctx.parsed.y) : ctx.parsed) } },
         },
@@ -603,7 +610,7 @@
   }
 
   function budgetRows(withEdit) {
-    const mb = L.monthBounds(today(), 0); const spent = L.spendByCategory(state.transactions, mb.from, mb.to);
+    const mb = L.monthBounds(today(), 0); const spent = L.spendByCategory(L.countable(state), mb.from, mb.to);
     const cs = state.categories.filter((c) => c.kind === 'spend' && (c.limit > 0 || spent[c.id]));
     cs.sort((a, b) => (b.limit > 0) - (a.limit > 0) || (spent[b.id] || 0) - (spent[a.id] || 0));
     if (!cs.length) return el('div', { class: 'empty' }, el('p', { text: 'No spending this month yet.' }));
@@ -659,8 +666,8 @@
     const search = el('input', { id: 'txSearch', type: 'search', placeholder: 'Search descriptions', value: ui.txSearch, 'aria-label': 'Search descriptions', oninput: (e) => { ui.txSearch = e.target.value; updateTable(); } });
     const sumLine = el('p', { class: 'muted small' }); const host = el('div', { class: 'table-wrap' });
     function updateTable() {
-      const rows = filteredTx(); let tin = 0, tout = 0; for (const t of rows) { if (t.amount >= 0) tin += t.amount; else tout -= t.amount; }
-      sumLine.textContent = rows.length + (rows.length === 1 ? ' transaction' : ' transactions') + ' · in ' + money(tin) + ' · out ' + money(tout) + ' · net ' + signed(L.round2(tin - tout));
+      const rows = filteredTx(); const tIds = L.transferIds(state); let tin = 0, tout = 0, nT = 0; for (const t of rows) { if (tIds.has(t.categoryId)) { nT++; continue; } if (t.amount >= 0) tin += t.amount; else tout -= t.amount; }
+      sumLine.textContent = rows.length + (rows.length === 1 ? ' transaction' : ' transactions') + ' · in ' + money(tin) + ' · out ' + money(tout) + ' · net ' + signed(L.round2(tin - tout)) + (nT ? ' · ' + nT + (nT === 1 ? ' transfer' : ' transfers') + ' between your accounts not counted' : '');
       if (!rows.length) { host.replaceChildren(el('div', { class: 'empty' }, el('p', { text: state.transactions.length ? 'No transactions match these filters.' : 'No transactions yet.' }))); return; }
       host.replaceChildren(el('table', null,
         el('thead', null, el('tr', null, el('th', { text: 'Date' }), el('th', { text: 'Description' }), el('th', { text: 'Category' }), el('th', { class: 'amt', text: 'Amount' }))),
@@ -694,6 +701,7 @@
         el('div', { class: 'tile' }, el('span', { class: 'label', text: 'Due in the next 30 days' }), el('span', { class: 'value', text: money(next30, 'whole') }), el('span', { class: 'note', text: u.length + ' payments incl. loan' })),
         el('div', { class: 'tile' }, el('span', { class: 'label', text: 'Overdue' }), el('span', { class: 'value ' + (u.some((x) => x.overdue) ? 'neg' : ''), text: String(u.filter((x) => x.overdue && x.first).length) }), el('span', { class: 'note', text: 'Mark them paid once they’re done' })),
         el('div', { class: 'tile' }, el('span', { class: 'label', text: 'On direct debit' }), el('span', { class: 'value', text: String(state.bills.filter((b) => b.autopay).length) }), el('span', { class: 'note', text: 'Still marked paid by you, so you can check them' }))),
+      recurringCard(),
       card('All bills', 'Click a bill to edit it', btn('+ Add bill', () => billForm(), 'primary small'), table),
       el('div', { class: 'grid' }, card('Calendar, next 30 days', null, null, upcomingRows(0).node), chartCard({ id: 'fixed-bills', title: 'What your bills cost each month', source: 'billsByCategory', type: 'hbar', months: 0 }, { fixed: true })));
   }
@@ -814,11 +822,136 @@
         : el('div', { class: 'empty' }, el('p', { text: 'No repayments recorded yet. Use Record repayment when one goes out.' }))));
   }
 
+  // ---- Regular payments that aren't bills yet ----
+  function recurringCard() {
+    const found = L.findRecurring(state, today());
+    if (!found.length) return null;
+    return card('Looks like regular payments', 'These repeat on a schedule but aren’t bills yet. Add them so they show up in Upcoming bills and the monthly plan.', null,
+      el('div', { class: 'rows' }, found.slice(0, 12).map((r) => el('div', { class: 'row' },
+        catDot(r.categoryId),
+        el('div', { style: 'min-width:0' }, el('div', { class: 'name', text: r.name }),
+          el('div', { class: 'meta', text: L.FREQS[r.frequency].label + ' · seen ' + r.count + ' times · last ' + fmtDate(r.lastDate, true) + ' · about ' + money(r.monthly, 'whole') + ' a month' })),
+        el('div', { class: 'amt', text: money(r.amount) }),
+        el('span', { class: 'top-actions row-btn' },
+          btn('Not a bill', () => commit((s) => { s.dismissed = s.dismissed || { recurring: [] }; s.dismissed.recurring.push(r.key); }, r.name + ' won’t be suggested again'), 'small ghost'),
+          btn('Add as bill', () => billForm(null, r), 'small primary'))))));
+  }
+
+  // ---- Monthly summary ----
+  function pageSummary() {
+    const months = L.monthsWithData(state).filter((m) => m <= L.monthKey(today()));
+    if (!months.length) return el('div', { class: 'stack' }, card('Monthly summary', null, null, el('div', { class: 'empty' }, el('p', { text: 'Add or import some transactions and each month’s summary appears here.' }))));
+    if (!ui.summaryMonth || !months.includes(ui.summaryMonth)) ui.summaryMonth = months.includes(L.monthKey(today())) ? L.monthKey(today()) : months[0];
+    const key = ui.summaryMonth; const ms = L.monthlySummary(state, key, today());
+    const label = (k) => L.parseDate(k + '-01').toLocaleDateString('en-AU', { month: 'long', year: 'numeric' });
+    const idx = months.indexOf(key);
+    const sel = el('select', { id: 'summaryMonth', 'aria-label': 'Month', onchange: (e) => { ui.summaryMonth = e.target.value; render(); } }, months.map((m) => el('option', { value: m, text: label(m) })));
+    sel.value = key;
+    const prevBtn = btn('‹ Earlier', () => { ui.summaryMonth = months[idx + 1]; render(); }, 'small'); if (idx >= months.length - 1) prevBtn.disabled = true;
+    const nextBtn = btn('Later ›', () => { ui.summaryMonth = months[idx - 1]; render(); }, 'small'); if (idx <= 0) nextBtn.disabled = true;
+    const delta = (now, was, goodWhenUp) => {
+      if (!was) return 'No figures for the month before';
+      const d = now - was; if (Math.abs(d) < 0.5) return 'Same as the month before';
+      return (d > 0 ? '▲ ' : '▼ ') + money(Math.abs(d), 'whole') + ' vs the month before' + ((d > 0) === goodWhenUp ? '' : '');
+    };
+    const tile = (lbl, value, note, cls) => el('div', { class: 'tile' }, el('span', { class: 'label', text: lbl }), el('span', { class: 'value ' + (cls || ''), text: value }), el('span', { class: 'note', text: note }));
+    const t = ms.totals;
+    const catRows = ms.categories.map((c) => el('tr', { class: 'click', tabindex: '0', onclick: () => filterTx(key, c.categoryId || 'none'), onkeydown: (e) => { if (e.key === 'Enter') filterTx(key, c.categoryId || 'none'); } },
+      el('td', null, catLabel(c.categoryId)), el('td', { class: 'amt', text: money(c.now, 'whole') }), el('td', { class: 'amt muted', text: money(c.was, 'whole') }),
+      el('td', { class: 'amt ' + (c.change > 0.5 ? 'neg' : c.change < -0.5 ? 'pos' : 'muted'), text: Math.abs(c.change) < 0.5 ? '—' : (c.change > 0 ? '▲ ' : '▼ ') + money(Math.abs(c.change), 'whole') }),
+      el('td', null, c.status === 'over' ? el('span', { class: 'pill over', text: '▲ Over ' + money(c.limit, 'whole') }) : c.status === 'close' ? el('span', { class: 'pill close', text: '● Close to ' + money(c.limit, 'whole') }) : c.status === 'ok' ? el('span', { class: 'pill ok', text: '✓ Under ' + money(c.limit, 'whole') }) : el('span', { class: 'muted small', text: '' }))));
+    const list = (items, empty) => (items.length ? el('div', { class: 'rows' }, items) : el('p', { class: 'muted small', text: empty }));
+    return el('div', { class: 'stack' },
+      el('div', { class: 'filters no-print' }, prevBtn, sel, nextBtn, el('span', { class: 'muted small', text: ms.count + ' transactions' + (ms.uncategorised ? ' · ' + ms.uncategorised + ' uncategorised' : '') + (ms.transfers.count ? ' · transfers left out' : '') })),
+      el('h2', { class: 'print-only', text: 'Budget Board: ' + label(key) }),
+      el('div', { class: 'tiles' },
+        tile('Money in', money(t.moneyIn, 'whole'), delta(t.moneyIn, ms.previous.moneyIn, true)),
+        tile('Money out', money(t.moneyOut, 'whole'), delta(t.moneyOut, ms.previous.moneyOut, false)),
+        tile(t.net >= 0 ? 'Saved' : 'Overspent', money(Math.abs(t.net), 'whole'), ms.savingsRate != null ? (t.net >= 0 ? Math.round(ms.savingsRate * 100) + '% of money in' : 'More went out than came in') : 'No money in this month', t.net >= 0 ? 'pos' : 'neg'),
+        tile('Bills paid', String(ms.billsPaid.length), ms.stillDue.length ? ms.stillDue.length + ' still due this month' : 'Nothing else due this month')),
+      el('div', { class: 'grid' },
+        card('Spending by category', 'Compared with the month before. Click a category to see its transactions.', null,
+          ms.categories.length ? el('div', { class: 'table-wrap' }, el('table', null, el('thead', null, el('tr', null, el('th', { text: 'Category' }), el('th', { class: 'amt', text: label(key).split(' ')[0] }), el('th', { class: 'amt', text: label(L.shiftMonth(key, -1)).split(' ')[0] }), el('th', { class: 'amt', text: 'Change' }), el('th', { text: 'Budget' }))), el('tbody', null, catRows)))
+            : el('p', { class: 'muted small', text: 'No spending recorded.' })),
+        chartCard({ id: 'fixed-month', title: 'This month vs last month', source: 'monthCompare', type: 'hbar', months: 0, month: key }, { fixed: true })),
+      el('div', { class: 'grid' },
+        card('Biggest changes', 'Against your average for the three months before', null,
+          list(ms.changes.map((c) => el('div', { class: 'row' }, catDot(c.categoryId), el('div', null, el('div', { class: 'name', text: c.name }), el('div', { class: 'meta', text: 'Usually about ' + money(c.avg3, 'whole') })),
+            el('div', { class: 'amt ' + (c.vsAvg > 0 ? 'neg' : 'pos'), text: (c.vsAvg > 0 ? '▲ ' : '▼ ') + money(Math.abs(c.vsAvg), 'whole') }), el('span'))), 'Nothing changed much from usual.')),
+        card('Largest purchases', null, null,
+          list(ms.largest.map((x) => el('div', { class: 'row click', role: 'button', tabindex: '0', onclick: () => txForm(x) }, catDot(x.categoryId), el('div', { style: 'min-width:0' }, el('div', { class: 'name', text: x.description }), el('div', { class: 'meta', text: fmtDate(x.date) })), el('div', { class: 'amt', text: money(-x.amount) }), el('span'))), 'No spending recorded.'))),
+      el('div', { class: 'grid' },
+        card('Bills', null, null,
+          list(ms.billsPaid.map((b) => el('div', { class: 'row' }, el('span', { class: 'pill ok', text: '✓' }), el('div', null, el('div', { class: 'name', text: b.name }), el('div', { class: 'meta', text: 'Paid ' + fmtDate(b.date) })), el('div', { class: 'amt', text: money(b.amount) }), el('span')))
+            .concat(ms.stillDue.map((u) => el('div', { class: 'row' }, el('span', { class: 'pill ' + (u.date < today() ? 'over' : 'close'), text: u.date < today() ? '▲' : '●' }), el('div', null, el('div', { class: 'name', text: u.name }), el('div', { class: 'meta', text: (u.date < today() ? 'Overdue since ' : 'Due ') + fmtDate(u.date) })), el('div', { class: 'amt', text: money(u.amount) }), el('span')))), 'No bills paid or due this month.')),
+        card('Home loan, super and transfers', null, null,
+          el('div', { class: 'kv' },
+            el('div', null, el('span', { class: 'k', text: 'Loan repayments' }), el('span', { class: 'v', text: ms.loan.count ? money(ms.loan.paid, 'whole') : '—' })),
+            el('div', null, el('span', { class: 'k', text: 'Off the loan balance' }), el('span', { class: 'v', text: ms.loan.count ? money(ms.loan.principal, 'whole') + ' (interest ' + money(ms.loan.interest, 'whole') + ')' : '—' })),
+            el('div', null, el('span', { class: 'k', text: 'Super balance change' }), el('span', { class: 'v ' + (ms.super && ms.super.change < 0 ? 'neg' : ''), text: ms.super ? (ms.super.change >= 0 ? '+' : '−') + money(Math.abs(ms.super.change), 'whole') : 'No statement this month' })),
+            el('div', null, el('span', { class: 'k', text: 'Moved between your accounts' }), el('span', { class: 'v', text: ms.transfers.count ? money(ms.transfers.amount, 'whole') + ' in ' + ms.transfers.count + (ms.transfers.count === 1 ? ' transfer' : ' transfers') : 'None' }))),
+          el('p', { class: 'muted small', text: 'Transfers between your own accounts aren’t counted as money in or out.' }))));
+  }
+
+  // ---- Update check: asks GitHub for the latest version number, at most once a day ----
+  const UPDATE_URL = 'https://api.github.com/repos/carson0va4/BudgetBoard/releases/latest';
+  const RELEASES_URL = 'https://github.com/carson0va4/BudgetBoard/releases/latest';
+  const UPDATE_EVERY_MS = 24 * 60 * 60 * 1000;
+  const UPD = { on: 'budgetboard.updateCheck', last: 'budgetboard.updateLast', latest: 'budgetboard.updateLatest', skip: 'budgetboard.updateSkip' };
+  let update = { status: 'idle', latest: null, error: null };
+  try { const c = JSON.parse(lsGet(UPD.latest) || 'null'); if (c && /^v?\d+\.\d+\.\d+$/.test(c.tag) && /^https:\/\/github\.com\/carson0va4\/BudgetBoard\/releases\//.test(c.url)) update.latest = c; } catch (e) { /* ignore */ }
+  const updatesOn = () => lsGet(UPD.on) !== 'off';
+  const newerAvailable = () => update.latest && L.compareVersions(update.latest.tag, APP_VERSION) > 0;
+  async function checkForUpdate(force) {
+    if (!force && !updatesOn()) return;
+    const last = Number(lsGet(UPD.last)) || 0;
+    if (!force && Date.now() - last < UPDATE_EVERY_MS) return;
+    update.status = 'checking'; update.error = null; if (currentPage() === 'preferences') render();
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null; const timer = setTimeout(() => ctl && ctl.abort(), 8000);
+    try {
+      const res = await fetch(UPDATE_URL, { headers: { Accept: 'application/vnd.github+json' }, signal: ctl ? ctl.signal : undefined, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
+      if (!res.ok) throw new Error(res.status === 403 ? 'GitHub is limiting checks right now' : 'GitHub answered ' + res.status);
+      const j = await res.json();
+      const tag = String(j.tag_name || ''); const url = String(j.html_url || '');
+      if (!/^v?\d+\.\d+\.\d+$/.test(tag) || !/^https:\/\/github\.com\/carson0va4\/BudgetBoard\/releases\//.test(url)) throw new Error('GitHub’s answer didn’t look right');
+      update.latest = { tag, url, date: String(j.published_at || '').slice(0, 10) }; lsSet(UPD.latest, JSON.stringify(update.latest)); lsSet(UPD.last, String(Date.now()));
+      update.status = 'done';
+    } catch (e) { update.status = 'error'; update.error = e && e.name === 'AbortError' ? 'GitHub didn’t answer in time' : (e && e.message) || 'No internet connection'; }
+    finally { clearTimeout(timer); }
+    render();
+  }
+  function updateBanner() {
+    if (!newerAvailable() || lsGet(UPD.skip) === update.latest.tag) return null;
+    const v = update.latest.tag.replace(/^v/, '');
+    return el('div', { class: 'banner update', role: 'note' },
+      el('p', null, el('b', { text: 'Budget Board ' + v + ' is out. ' }), HOST ? 'Download the new BudgetBoard.exe from the release page and use it in place of this one. Your data stays where it is.' : 'Download the new BudgetBoard.html from the release page and use it in place of this one. Your data stays where it is.'),
+      el('div', { class: 'top-actions' }, btn('Not now', () => { lsSet(UPD.skip, update.latest.tag); render(); }, 'ghost'), el('a', { class: 'btn primary', href: update.latest.url, target: '_blank', rel: 'noopener noreferrer', text: 'See what’s new' })));
+  }
+  function updatePref() {
+    const on = updatesOn();
+    const box = el('input', { id: 'updateToggle', type: 'checkbox', onchange: (e) => { lsSet(UPD.on, e.target.checked ? 'on' : 'off'); if (e.target.checked) checkForUpdate(true); else render(); } }); box.checked = on;
+    const status = update.status === 'checking' ? 'Checking…' : update.status === 'error' ? 'Couldn’t check: ' + update.error + '.' : update.latest ? (newerAvailable() ? 'Version ' + update.latest.tag.replace(/^v/, '') + ' is available.' : 'You’re up to date.') : 'Not checked yet.';
+    return [el('label', { class: 'check' }, box, el('span', { text: 'Check for updates once a day' })), btn('Check now', () => checkForUpdate(true), 'small'),
+      el('span', { class: 'muted small', text: status }),
+      newerAvailable() ? el('a', { class: 'small', href: update.latest.url, target: '_blank', rel: 'noopener noreferrer', text: 'Open the release page' }) : null];
+  }
+
+  // ---- Saved CSV layouts ----
+  function layoutsCard() {
+    const list = (state.importProfiles || []).slice().sort((a, b) => String(b.lastUsed || '').localeCompare(String(a.lastUsed || '')));
+    return card('Saved CSV layouts', list.length ? 'Each bank file’s columns are remembered, so the next import from that bank needs no fixing.' : 'When you import a bank CSV, its columns are remembered here for next time.', null,
+      list.length ? el('div', { class: 'rows' }, list.map((p) => el('div', { class: 'row' }, el('span', { class: 'dot', style: 'background:var(--ink-4)' }),
+        el('div', { style: 'min-width:0' }, el('div', { class: 'name', text: p.name }), el('div', { class: 'meta', text: (p.map.mode === 'split' ? 'Separate money out/in' : 'One amount column') + ' · ' + (p.map.order === 'mdy' ? 'month/day dates' : 'day/month dates') + (p.lastUsed ? ' · last used ' + fmtDate(p.lastUsed, true) : '') })),
+        el('span'), el('span', { class: 'top-actions row-btn' },
+          btn('Rename', () => openForm({ title: 'Rename layout', fields: [{ id: 'name', label: 'Name', value: p.name }], onSubmit: (v) => { if (!v.name) return 'Enter a name.'; commit((s) => { s.importProfiles.find((x) => x.id === p.id).name = v.name.slice(0, 40); }, 'Layout renamed', { noUndo: true }); } }), 'small ghost'),
+          btn('Forget', () => commit((s) => { s.importProfiles = s.importProfiles.filter((x) => x.id !== p.id); }, 'Forgot the “' + p.name + '” layout'), 'small ghost'))))) : null);
+  }
+
   // ---- CSV import ----
   const IMPORT_MAX_BYTES_CSV = 5 * 1024 * 1024;  // bank exports are small; refuse anything bigger than this
   const IMPORT_SHOW_ROWS = 400;                  // rows shown at once on the review screen
   let imp = null;  // { fileName, rows, map, items, errors, prep, filter, rules: Map(pattern → rule), showAll }
-  const SOURCE_LABEL = { rule: 'Your rule', bill: 'Bill', history: 'Seen before', keyword: 'Guess', group: 'Same shop', manual: 'You chose', none: 'Needs a category' };
+  const SOURCE_LABEL = { rule: 'Your rule', bill: 'Bill', transfer: 'Transfer', history: 'Seen before', keyword: 'Guess', group: 'Same shop', manual: 'You chose', none: 'Needs a category' };
   function startImport(file) {
     if (!file) return;
     if (file.size > IMPORT_MAX_BYTES_CSV) { toast('That file is over 5 MB. Export a shorter date range from your bank.'); return; }
@@ -827,17 +960,24 @@
     r.onload = () => {
       const rows = L.parseCSV(String(r.result || ''));
       if (rows.length < 1) { toast('That file has no rows in it.'); return; }
-      imp = { fileName: file.name || 'bank.csv', rows, map: L.guessMapping(rows), filter: 'all', rules: new Map(), showAll: false };
+      const guess = L.guessMapping(rows); const prof = L.findProfile(state, L.csvSignature(rows, guess));
+      const usable = prof && prof.map.width === guess.width;
+      imp = { fileName: file.name || 'bank.csv', rows, guess, map: usable ? Object.assign({}, prof.map) : guess, profile: usable ? prof : null,
+        layoutName: usable ? prof.name : layoutNameFrom(file.name), rememberLayout: true, filter: 'all', rules: new Map(), showAll: false };
       rebuildImport(); goto('import');
     };
     r.onerror = () => toast('That file couldn’t be opened.');
     r.readAsText(file);
   }
+  function layoutNameFrom(name) {
+    const n = String(name || '').replace(/\.[a-z]+$/i, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    return (/^(csvdata|transactions?|export|data|statement|download)( \d+)?$/i.test(n) || !n ? 'My bank' : n).slice(0, 40);
+  }
   function rebuildImport() {
-    const keep = new Map((imp.prep || []).filter((p) => p.manual || p.source === 'group' || p.include === p.duplicate).map((p) => [p.line, p]));
+    const keep = new Map((imp.prep || []).filter((p) => p.manual || p.source === 'group' || p.include === p.duplicate || p.payBill === false || p.payLoan === false).map((p) => [p.line, p]));
     const res = L.rowsToItems(imp.rows, imp.map); imp.items = res.items; imp.errors = res.errors;
     imp.prep = L.prepareImport(state, imp.items);
-    for (const p of imp.prep) { const k = keep.get(p.line); if (k && k.description === p.description) { p.categoryId = k.categoryId; p.source = k.source; p.why = k.why; p.manual = k.manual; p.include = k.include; } }
+    for (const p of imp.prep) { const k = keep.get(p.line); if (k && k.description === p.description) { if (k.manual || k.source === 'group') { p.categoryId = k.categoryId; p.source = k.source; p.why = k.why; p.manual = k.manual; } p.include = k.include; if (k.payBill === false && p.billId) p.payBill = false; if (k.payLoan === false && p.loanPayment) p.payLoan = false; } }
   }
   function importPick() {
     const input = el('input', { id: 'csvInput', type: 'file', accept: '.csv,.txt,.tsv,text/csv', style: 'display:none', onchange: (e) => { startImport(e.target.files && e.target.files[0]); e.target.value = ''; } });
@@ -851,6 +991,10 @@
     if (pattern && catId) { const ex = imp.rules.get(pattern); imp.rules.set(pattern, { pattern, edit: ex ? ex.edit : pattern, categoryId: catId, remember: ex ? ex.remember : true, example: row.description }); }
     else if (pattern) imp.rules.delete(pattern);
     return others;
+  }
+  function matchToggle(p, key, text) {
+    const c = el('input', { type: 'checkbox', onchange: (e) => { p[key] = e.target.checked; render(); } }); c.checked = p[key] !== false;
+    return el('label', { class: 'check small match' }, c, el('span', { text }));
   }
   function pageImport() {
     const pick = importPick();
@@ -866,6 +1010,8 @@
     }
     const prep = imp.prep; const inc = prep.filter((p) => p.include);
     const needs = prep.filter((p) => p.include && !p.categoryId).length; const dups = prep.filter((p) => p.duplicate).length;
+    const isMatch = (p) => p.billId || p.loanPayment || p.source === 'transfer';
+    const nBills = prep.filter((p) => p.include && p.billId && p.payBill).length, nLoan = prep.filter((p) => p.include && p.loanPayment && p.payLoan).length, nTr = prep.filter((p) => p.include && p.source === 'transfer').length;
     let tin = 0, tout = 0; for (const p of inc) { if (p.amount >= 0) tin += p.amount; else tout -= p.amount; }
     const tile = (label, value, note, cls) => el('div', { class: 'tile' }, el('span', { class: 'label', text: label }), el('span', { class: 'value ' + (cls || ''), text: value }), el('span', { class: 'note', text: note }));
 
@@ -875,7 +1021,11 @@
     const sel = (id, label, value, options, onchange) => { const s = el('select', { id, onchange: (e) => { onchange(e.target.value); rebuildImport(); render(); } }, options.map((o) => el('option', { value: o.value, text: o.label }))); s.value = String(value); return el('label', { class: 'field' }, el('span', { text: label }), s); };
     const chk = (id, label, value, onchange) => { const c = el('input', { id, type: 'checkbox', onchange: (e) => { onchange(e.target.checked); rebuildImport(); render(); } }); c.checked = !!value; return el('label', { class: 'check' }, c, el('span', { text: label })); };
     const columns = el('details', { class: 'card import-cols', open: imp.errors.length > imp.items.length / 4 || !imp.items.length ? true : null },
-      el('summary', null, el('b', { text: 'Columns' }), el('span', { class: 'muted small', text: ' · worked out automatically; change them if the preview looks wrong' })),
+      el('summary', null, el('b', { text: 'Columns' }), el('span', { class: 'muted small', text: imp.profile ? ' · using your saved layout “' + imp.profile.name + '”' : ' · worked out automatically; change them if the preview looks wrong' })),
+      el('div', { class: 'cols-grid' },
+        el('label', { class: 'field' }, el('span', { text: 'Layout name' }), el('input', { id: 'layoutName', type: 'text', value: imp.layoutName, maxlength: '40', oninput: (e) => { imp.layoutName = e.target.value; } })),
+        el('div', { class: 'field' }, el('span', { text: 'Next time' }), (() => { const c = el('input', { id: 'layoutRemember', type: 'checkbox', onchange: (e) => { imp.rememberLayout = e.target.checked; } }); c.checked = imp.rememberLayout; return el('label', { class: 'check' }, c, el('span', { text: 'Remember these columns for this bank' })); })()),
+        imp.profile ? el('div', { class: 'field' }, el('span', { text: 'Saved layout' }), btn('Detect columns again', () => { imp.map = Object.assign({}, imp.guess); imp.profile = null; rebuildImport(); render(); }, 'small')) : null),
       el('div', { class: 'cols-grid' },
         sel('mapDate', 'Date', m.date, colOpts(false), (v) => { m.date = +v; }),
         sel('mapOrder', 'Date format', m.order, [{ value: 'dmy', label: 'Day / month / year' }, { value: 'mdy', label: 'Month / day / year' }], (v) => { m.order = v; }),
@@ -888,9 +1038,9 @@
         el('ul', { class: 'small muted' }, imp.errors.slice(0, 50).map((e) => el('li', { text: 'Line ' + e.line + ': ' + e.reason })))) : null);
 
     // Review table
-    const visible = prep.filter((p) => imp.filter === 'all' ? true : imp.filter === 'needs' ? p.include && !p.categoryId : imp.filter === 'dups' ? p.duplicate : p.manual || p.source === 'group');
+    const visible = prep.filter((p) => imp.filter === 'all' ? true : imp.filter === 'needs' ? p.include && !p.categoryId : imp.filter === 'dups' ? p.duplicate : imp.filter === 'matched' ? isMatch(p) : p.manual || p.source === 'group');
     const shown = imp.showAll ? visible : visible.slice(0, IMPORT_SHOW_ROWS);
-    const options = catOptions(['spend', 'income', 'loan'], true);
+    const options = catOptions(['spend', 'income', 'loan', 'transfer'], true);
     const body = el('tbody', null, shown.map((p) => {
       const cb = el('input', { type: 'checkbox', 'aria-label': 'Import this row', onchange: (e) => { p.include = e.target.checked; render(); } }); cb.checked = p.include;
       const s = el('select', { 'aria-label': 'Category for ' + p.description, onchange: (e) => { const n = setRowCategory(p, e.target.value); render(); if (n) toast('Also set ' + n + ' other “' + p.merchant + '” ' + (n === 1 ? 'row' : 'rows')); } }, options.map((o) => el('option', { value: o.value, text: o.label })));
@@ -898,11 +1048,13 @@
       const pillCls = p.source === 'none' ? 'over' : p.source === 'keyword' ? 'close' : p.source === 'manual' || p.source === 'group' ? 'auto' : 'ok';
       return el('tr', { class: (p.include ? '' : 'excluded ') + (p.duplicate ? 'dup' : '') },
         el('td', null, cb), el('td', { class: 'num', text: fmtDate(p.date, true) }),
-        el('td', null, el('div', { text: p.description }), el('div', { class: 'muted small', text: p.duplicate ? 'Already in your transactions, so it’s left out' : p.why })),
+        el('td', null, el('div', { text: p.description }), el('div', { class: 'muted small', text: p.duplicate ? 'Already in your transactions, so it’s left out' : String(p.why || '').replace(/\d{4}-\d{2}-\d{2}/g, (d) => fmtDate(d, true)) }),
+          p.billId && !p.duplicate ? matchToggle(p, 'payBill', 'Mark “' + p.billName + '” paid and move it to its next due date') : null,
+          p.loanPayment && !p.duplicate ? matchToggle(p, 'payLoan', 'Record as a home loan repayment (lowers the balance)') : null),
         el('td', { class: 'amt ' + (p.amount >= 0 ? 'pos' : ''), text: signed(p.amount) }),
         el('td', null, el('div', { class: 'cat-pick' }, catDot(p.categoryId), s)), el('td', null, el('span', { class: 'pill ' + pillCls, text: SOURCE_LABEL[p.source] || '' })));
     }));
-    const review = card('Check the categories', 'Change any category and other rows from the same shop follow. Untick rows you don’t want.', seg([['all', 'All ' + prep.length], ['needs', 'Needs a category ' + needs], ['dups', 'Duplicates ' + dups], ['changed', 'Changed']], imp.filter, (v) => { imp.filter = v; imp.showAll = false; render(); }, 'Show'),
+    const review = card('Check the categories', 'Change any category and other rows from the same shop follow. Untick rows you don’t want.', seg([['all', 'All ' + prep.length], ['needs', 'Needs a category ' + needs], ['matched', 'Matched ' + prep.filter(isMatch).length], ['dups', 'Duplicates ' + dups], ['changed', 'Changed']], imp.filter, (v) => { imp.filter = v; imp.showAll = false; render(); }, 'Show'),
       shown.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'import-table' }, el('thead', null, el('tr', null, el('th', { text: '' }), el('th', { text: 'Date' }), el('th', { text: 'Description' }), el('th', { class: 'amt', text: 'Amount' }), el('th', { text: 'Category' }), el('th', { text: 'How' }))), body))
         : el('div', { class: 'empty' }, el('p', { text: imp.items.length ? 'Nothing to show with this filter.' : 'No rows could be read. Check the columns above.' })),
       visible.length > shown.length ? el('div', { class: 'card-foot' }, el('span', { text: 'Showing ' + shown.length + ' of ' + visible.length + '.' }), btn('Show all', () => { imp.showAll = true; render(); }, 'small')) : null);
@@ -923,21 +1075,19 @@
         tile('Rows read', String(imp.items.length), imp.fileName + (imp.errors.length ? ' · ' + imp.errors.length + ' skipped' : '')),
         tile('To import', String(inc.length), 'In ' + money(tin, 'whole') + ' · out ' + money(tout, 'whole')),
         tile('Needs a category', String(needs), needs ? 'They’ll import as uncategorised unless you pick one' : 'Every row has a category', needs ? 'neg' : 'pos'),
-        tile('Duplicates left out', String(dups), 'Same date, amount and shop as one you already have')),
+        tile('Matched', String(nBills + nLoan + nTr), [nBills ? nBills + (nBills === 1 ? ' bill' : ' bills') + ' to mark paid' : '', nLoan ? nLoan + ' loan repayment' + (nLoan === 1 ? '' : 's') : '', nTr ? nTr + ' transfer' + (nTr === 1 ? '' : 's') : '', dups ? dups + ' duplicate' + (dups === 1 ? '' : 's') + ' left out' : ''].filter(Boolean).join(' · ') || 'No bills, loan repayments or transfers found')),
       columns, review, rulesBox,
       el('div', { class: 'import-bar' }, btn('Cancel import', () => { imp = null; goto('transactions'); }, 'ghost'), el('span', { class: 'spacer' }), btn('Choose another file…', pick.open, ''), pick.input, go));
   }
   function commitImport() {
-    const rows = imp.prep.filter((p) => p.include);
     const newRules = [...imp.rules.values()].filter((r) => r.remember).map((r) => ({ pattern: String(r.edit || r.pattern).toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60), categoryId: r.categoryId })).filter((r) => r.pattern.length >= 2);
-    const n = rows.length;
-    commit((s) => {
-      for (const p of rows) s.transactions.push({ id: uid(), date: p.date, description: p.description, amount: p.amount, categoryId: p.categoryId || null });
-      s.rules = s.rules || [];
-      for (const r of newRules) { const ex = s.rules.find((x) => x.pattern === r.pattern); if (ex) ex.categoryId = r.categoryId; else s.rules.push({ id: uid(), pattern: r.pattern, categoryId: r.categoryId }); }
-      if (s.isExample) s.isExample = false;
-    }, 'Imported ' + n + (n === 1 ? ' transaction' : ' transactions') + (newRules.length ? ' and saved ' + newRules.length + (newRules.length === 1 ? ' rule' : ' rules') : ''));
+    const layout = imp.rememberLayout ? { signature: L.csvSignature(imp.rows, imp.map), name: (imp.layoutName || '').trim() || 'My bank', map: imp.map } : null;
+    const rows = imp.prep; let res = null;
+    commit((s) => { res = L.applyImport(s, rows, { rules: newRules, layout, today: today(), newId: (p) => p + uid() }); if (s.isExample) s.isExample = false; }, null);
+    const parts = [res.billsPaid ? res.billsPaid + (res.billsPaid === 1 ? ' bill' : ' bills') + ' marked paid' : '', res.loanPaid ? res.loanPaid + ' loan repayment' + (res.loanPaid === 1 ? '' : 's') : '', res.transfers ? res.transfers + ' transfer' + (res.transfers === 1 ? '' : 's') : '', res.rules ? res.rules + (res.rules === 1 ? ' rule' : ' rules') + ' saved' : ''].filter(Boolean);
+    const regular = L.findRecurring(state, today()).length;
     imp = null; ui.txMonth = 'all'; ui.txCat = 'all'; ui.txSearch = ''; goto('transactions');
+    toast('Imported ' + res.added + (res.added === 1 ? ' transaction' : ' transactions') + (parts.length ? ' · ' + parts.join(' · ') : '') + (regular ? ' · ' + regular + ' regular payment' + (regular === 1 ? '' : 's') + ' found on the Bills page' : ''), () => { undoLast(); });
   }
 
   // ---- Category rules (used by every import) ----
@@ -946,7 +1096,7 @@
       title: r ? 'Edit rule' : 'Add a category rule',
       intro: 'When an imported description contains this text, it gets this category. Longer, more specific text wins over shorter text.',
       fields: [{ id: 'pattern', label: 'Description contains', value: r ? r.pattern : '', placeholder: 'e.g. woolworths' },
-        { id: 'categoryId', label: 'Category', type: 'select', value: r ? r.categoryId : 'groceries', options: catOptions(['spend', 'income', 'loan'], false) }],
+        { id: 'categoryId', label: 'Category', type: 'select', value: r ? r.categoryId : 'groceries', options: catOptions(['spend', 'income', 'loan', 'transfer'], false) }],
       danger: r ? { label: 'Delete rule', onClick: () => commit((s) => { s.rules = s.rules.filter((x) => x.id !== r.id); }, 'Rule deleted') } : null,
       onSubmit: (v) => {
         const pattern = v.pattern.toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -1162,14 +1312,14 @@
     const plan = card('Monthly plan', 'Where a typical month’s income is meant to go', btn('Edit income', incomeForm, 'small ghost'),
       el('div', { class: 'plan' }, planRow('Income target', s.income), planRow('Home loan repayments', -s.loanMonthly), planRow('Bills (monthly average)', -s.billsMonthly), planRow('Spending budgets', -s.budgets), planRow(s.unallocated >= 0 ? 'Not yet allocated' : 'Over-allocated', s.unallocated, 'total')),
       el('p', { class: 'muted small', text: s.unallocated >= 0 ? 'Room for savings, extra loan repayments or a new budget.' : 'Your plan spends more than your income target. Trim a budget or check your bills.' }));
-    const mb = L.monthBounds(today(), 0); const spent = L.spendByCategory(state.transactions, mb.from, mb.to);
+    const mb = L.monthBounds(today(), 0); const spent = L.spendByCategory(L.countable(state), mb.from, mb.to);
     const catTable = el('div', { class: 'table-wrap' }, el('table', null,
       el('thead', null, el('tr', null, el('th', { text: 'Category' }), el('th', { text: 'Used for' }), el('th', { class: 'amt', text: 'Monthly budget' }), el('th', { class: 'amt', text: 'Spent this month' }), el('th', { text: 'Status' }))),
       el('tbody', null, state.categories.map((c) => {
         const sp = spent[c.id] || 0; const st = L.budgetStatus(sp, c.limit);
         return el('tr', { class: 'click', tabindex: '0', onclick: () => categoryForm(c), onkeydown: (e) => { if (e.key === 'Enter') categoryForm(c); } },
-          el('td', null, catLabel(c.id)), el('td', { class: 'muted', text: c.kind === 'spend' ? 'Spending' : c.kind === 'income' ? 'Income' : 'Home loan' }),
-          el('td', { class: 'amt', text: c.limit ? money(c.limit, 'whole') : '—' }), el('td', { class: 'amt', text: c.kind === 'income' ? '—' : money(sp, 'whole') }),
+          el('td', null, catLabel(c.id)), el('td', { class: 'muted', text: c.kind === 'spend' ? 'Spending' : c.kind === 'income' ? 'Income' : c.kind === 'transfer' ? 'Transfers (not counted)' : 'Home loan' }),
+          el('td', { class: 'amt', text: c.limit ? money(c.limit, 'whole') : '—' }), el('td', { class: 'amt', text: c.kind === 'income' || c.kind === 'transfer' ? '—' : money(sp, 'whole') }),
           el('td', null, st === 'over' ? el('span', { class: 'pill over', text: '▲ Over' }) : st === 'close' ? el('span', { class: 'pill close', text: '● Close to limit' }) : st === 'ok' ? el('span', { class: 'pill ok', text: '✓ On track' }) : el('span', { class: 'muted small', text: c.kind === 'spend' ? 'No limit' : '' })));
       }))));
     return el('div', { class: 'stack' },
@@ -1215,12 +1365,14 @@
         pref('Currency', 'Changes how amounts are shown. It doesn’t convert them.', curSel),
         pref('Income target', 'Used by the monthly plan on the Spending page.', el('span', { class: 'num', text: money(state.settings.monthlyIncome, 'whole') + ' a month' }), btn('Change', incomeForm, 'small'))),
       rulesCard(false),
+      layoutsCard(),
       card('Your data', where, null,
         pref('Data file', HOST ? 'Budget Board reads this file when it opens and writes it after every change. A dated copy goes in the Backups folder next to it each day (the last 14 are kept).' : 'A .json file on your PC that Budget Board reads when it opens and writes after every change. Put it in Documents or OneDrive to back it up.', ...fileCtl),
         pref('Backup', 'A file with everything: transactions, bills, loan, budgets and charts.', btn('Download backup', () => saveFile('budget-board-backup-' + today() + '.json', JSON.stringify(Object.assign({}, state, { isExample: false }), null, 1)), 'small'), btn('Copy backup', () => copyText(JSON.stringify(state), 'Backup copied. Paste it into a text file to keep it.'), 'small')),
         pref('Restore', 'Load a backup file. It’s read on this PC and replaces what’s here (you can undo).', btn('Choose backup file…', () => fileIn.click(), 'small'), fileIn),
         pref('Import', 'Bring in a CSV from your bank, with every row categorised for you to check.', btn('Import CSV…', () => goto('import'), 'small')),
         pref('Transactions', 'For spreadsheets.', btn('Copy as CSV', copyCSV, 'small'), btn('Download CSV', () => saveFile('budget-transactions-' + today() + '.csv', L.toCSV(state)), 'small')),
+        pref('Updates', 'Asks GitHub for the latest version number. Nothing about your budget is sent.', ...updatePref()),
         pref('About', null, el('span', { class: 'muted', text: 'Budget Board ' + APP_VERSION + (HOST ? ' · Windows app' : ' · browser version') }), el('a', { href: 'https://github.com/carson0va4/BudgetBoard/releases', target: '_blank', rel: 'noopener noreferrer', class: 'small', text: 'Releases and changes' })),
         pref('Start over', null, btn('Load example data', () => commit((s) => { Object.assign(s, L.exampleState(today())); }, 'Example data loaded'), 'small'), erase)));
   }
@@ -1279,7 +1431,7 @@
   if (window.matchMedia) { try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', redrawSoon); } catch (e) { /* old browser */ } }
 
   // ---- Render & routing ----
-  const RENDER = { overview: pageOverview, transactions: pageTransactions, import: pageImport, bills: pageBills, loan: pageLoan, super: pageSuper, spending: pageSpending, preferences: pagePreferences };
+  const RENDER = { overview: pageOverview, transactions: pageTransactions, import: pageImport, bills: pageBills, loan: pageLoan, super: pageSuper, spending: pageSpending, summary: pageSummary, preferences: pagePreferences };
   // The top-right button does each page's main job.
   function pageActions(page) {
     switch (page) {
@@ -1288,6 +1440,7 @@
       case 'loan': return [state.loan.enabled ? btn('Record repayment', payLoan, 'primary') : btn('Set up home loan', loanForm, 'primary')];
       case 'super': return [state.super && state.super.profile ? btn('+ Add balance', () => superStatementForm(), 'primary') : btn('Set up super', superProfileForm, 'primary')];
       case 'spending': return [btn('+ Add category', () => categoryForm(), 'primary')];
+      case 'summary': return [btn('Print or save as PDF', () => { try { window.print(); } catch (e) { toast('Printing isn’t available here.'); } }, 'primary')];
       default: return [];  // Overview has Add buttons in its widgets; Import has its own action bar; Preferences needs none
     }
   }
@@ -1307,6 +1460,7 @@
     else if (fileStatus === 'none' && FS_OK && !lsGet('budgetboard.fileTipDismissed')) banner.append(el('div', { class: 'banner', role: 'note' },
       el('p', null, el('b', { text: 'Your data is only in this browser. ' }), 'Save it to a file on your PC so clearing browser data can’t wipe it.'),
       el('div', { class: 'top-actions' }, btn('Not now', () => { lsSet('budgetboard.fileTipDismissed', '1'); render(); }, 'ghost'), btn('Open existing file…', openDataFile), btn('Create data file…', createDataFile, 'primary'))));
+    const ub = updateBanner(); if (ub) banner.append(ub);
     $('pageActions').replaceChildren(...pageActions(page));
     const node = RENDER[page]();
     $('page').replaceChildren(node);
@@ -1328,4 +1482,5 @@
   render();
   if (HOST) { HOST.addEventListener('message', (e) => onHostMessage(e.data)); HOST.postMessage({ type: 'ready' }); setChip(); }
   else initFile();
+  setTimeout(() => checkForUpdate(false), 4000);
 })();
