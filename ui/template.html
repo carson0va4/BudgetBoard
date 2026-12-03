@@ -235,6 +235,13 @@ details.tableview table { margin-top: 8px; font-size: 13px; }
 .rule-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--grid); }
 .rule-row:first-child { border-top: 0; }
 .rule-row input[type="text"] { width: 180px; }
+.choice-row { display: grid; grid-template-columns: minmax(200px, 260px) 1fr minmax(170px, 220px) auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--grid); }
+.choice-row:first-child { border-top: 0; }
+.choice-remember { display: flex; gap: 8px; align-items: center; }
+.choice-remember input[type="text"] { width: 140px; }
+.choice-what { min-width: 0; }
+.choice-what > div:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 820px) { .choice-row { grid-template-columns: 1fr; gap: 6px; } }
 .import-bar { position: sticky; bottom: 0; display: flex; gap: 10px; align-items: center; padding: 12px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 -6px 20px rgb(0 0 0 / .06); z-index: 2; flex-wrap: wrap; }
 body.on-import #toast { bottom: 96px; }
 @media (max-width: 700px) {

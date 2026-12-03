@@ -8,6 +8,13 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-03
+
+### Changed
+- Import: the review list is now a to-do list. It opens on "Needs a category", and when you pick a category, that row and the same shop's other rows move down to **Your choices**.
+- Import: **Your choices** (replacing "Remember for next time") has one line per shop showing the number of rows and the total. Change the category there to change all of that shop's rows. Undo puts them back as first suggested, and Uncategorised sends them back to the to-do list. The Remember tick and word still decide the rule saved for future imports.
+- Import: a new "Suggested" filter shows the rows the app categorised by itself, so you can check them. The pop-up message after a choice has Undo.
+
 ## [0.8.3] - 2026-12-03
 
 ### Added
@@ -121,6 +128,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.8.4]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.8.4
 [0.8.3]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.8.3
 [0.8.2]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.8.2
 [0.8.1]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.0...v0.8.1
