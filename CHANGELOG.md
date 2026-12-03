@@ -8,6 +8,13 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-03
+
+### Added
+- Overview: a **Week / Fortnight / Month / Year** switch, remembered between visits. Weeks run Monday to Sunday, fortnights are fixed two-week blocks from Monday 1 January 2024, and years are calendar years. The money in, money out and left over figures follow it, and so does the spending card, with monthly budgets and the income target scaled to the period.
+- Charts: click a bar, line point or doughnut slice to open Transactions showing just the transactions behind it (same dates, categories and money in/out, with transfers left out like the chart). Amounts in a chart's table view work the same way.
+- Transactions: a removable filter chip shows what you drilled into. Clicking the Overview figures and spending rows uses it too, so the list matches the number you clicked.
+
 ## [0.8.4] - 2026-12-03
 
 ### Changed
@@ -128,6 +135,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.9.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.9.0
 [0.8.4]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.8.4
 [0.8.3]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.8.3
 [0.8.2]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.8.2

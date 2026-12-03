@@ -243,3 +243,28 @@ test('words match from the start of a word, not the middle', () => {
   const r = L.prepareImport(st, [{ line: 1, date: '2026-12-01', description: 'Performance Automobiles', amount: -1108.66 }]);
   assert.equal(r[0].categoryId, 'transport');
 });
+
+test('overview periods: week, fortnight, month and year bounds and scaled amounts', () => {
+  assert.deepEqual(L.periodBounds('2026-12-03', 'week'), { from: '2026-11-30', to: '2026-12-06', label: '30 Nov – 6 Dec 2026' });
+  const f1 = L.periodBounds('2026-12-03', 'fortnight'), f2 = L.periodBounds('2026-12-10', 'fortnight'), f3 = L.periodBounds('2026-12-14', 'fortnight');
+  assert.equal(f1.from, f2.from); assert.equal(f3.from, '2026-12-14'); assert.equal(f1.to, '2026-12-13');
+  assert.equal(L.periodBounds('2026-12-03', 'year').from, '2026-01-01');
+  assert.equal(L.perPeriod(1300, 'week'), 300); assert.equal(L.perPeriod(1000, 'year'), 12000);
+  const s = L.summary(L.exampleState('2026-12-03'), '2026-12-03', 'year');
+  assert.equal(s.period, 'year'); assert.ok(s.moneyIn > 0);
+  assert.equal(L.normaliseState({ settings: { overviewPeriod: 'nope' } }).settings.overviewPeriod, 'month');
+});
+
+test('clicking a chart bar finds the same transactions the bar adds up', () => {
+  const st = L.exampleState('2026-12-03'); const tIds = L.transferIds(st);
+  for (const source of ['cashflow', 'byCategory', 'categoryTrend', 'monthCompare']) {
+    const d = L.chartData(st, { source, months: 6, month: '2026-11' }, '2026-12-03');
+    d.series.forEach((ser, si) => ser.values.forEach((v, i) => {
+      if (!v || ser.slot === -1 && source !== 'monthCompare') return;
+      const g = d.drill(si, i);
+      const sum = st.transactions.filter((t) => t.date >= g.from && t.date <= g.to && (g.dir !== 'out' || t.amount < 0) && (g.dir !== 'in' || t.amount >= 0) && !tIds.has(t.categoryId)
+        && (!g.catIds || g.catIds.includes(t.categoryId) || (!t.categoryId && g.catIds.some((x) => x == null || x === 'none' || x === 'null' || x === 'undefined')))).reduce((a, t) => a + Math.abs(t.amount), 0);
+      assert.equal(Math.round(sum * 100) / 100, v, source + ' ' + ser.name + ' ' + d.labels[i]);
+    }));
+  }
+});

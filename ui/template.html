@@ -237,6 +237,10 @@ details.tableview table { margin-top: 8px; font-size: 13px; }
 .rule-row input[type="text"] { width: 180px; }
 .choice-row { display: grid; grid-template-columns: minmax(200px, 260px) 1fr minmax(170px, 220px) auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--grid); }
 .choice-row:first-child { border-top: 0; }
+.period-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.chip-filter { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 12px; border-radius: 999px; background: var(--accent-soft, rgba(20,160,150,.14)); border: 1px solid var(--accent); font-size: 13px; }
+.chip-x { border: 0; background: transparent; color: inherit; font-size: 16px; line-height: 1; padding: 2px 6px; border-radius: 999px; cursor: pointer; }
+.chip-x:hover { background: rgba(127,127,127,.2); }
 .choice-remember { display: flex; gap: 8px; align-items: center; }
 .choice-remember input[type="text"] { width: 140px; }
 .choice-what { min-width: 0; }

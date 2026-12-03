@@ -55,6 +55,35 @@ const BudgetLogic = (() => {
   }
   function periodFrom(today, months) { return monthBounds(today, Math.max(0, months - 1)).from; }
 
+  // ---- Overview periods: this week (Mon–Sun), this fortnight, this month, this year ----
+  // Fortnights run Monday to Sunday-week, counted from Monday 1 Jan 2024, so they don't move around.
+  const OVERVIEW_PERIODS = {
+    week: { label: 'Week', noun: 'week', perYear: 52 },
+    fortnight: { label: 'Fortnight', noun: 'fortnight', perYear: 26 },
+    month: { label: 'Month', noun: 'month', perYear: 12 },
+    year: { label: 'Year', noun: 'year', perYear: 1 },
+  };
+  const FORTNIGHT_ANCHOR = '2024-01-01';
+  function shortRange(from, to) {
+    const a = parseDate(from), b = parseDate(to); const m = (d) => d.toLocaleString('en-AU', { month: 'short' });
+    if (a.getFullYear() !== b.getFullYear()) return a.getDate() + ' ' + m(a) + ' ' + a.getFullYear() + ' – ' + b.getDate() + ' ' + m(b) + ' ' + b.getFullYear();
+    return (a.getMonth() === b.getMonth() ? a.getDate() : a.getDate() + ' ' + m(a)) + ' – ' + b.getDate() + ' ' + m(b) + ' ' + b.getFullYear();
+  }
+  function periodBounds(today, period) {
+    const d = parseDate(today);
+    if (period === 'week' || period === 'fortnight') {
+      const monday = addDays(today, -((d.getDay() + 6) % 7));
+      let from = monday;
+      if (period === 'fortnight') { const w = Math.floor(daysBetween(FORTNIGHT_ANCHOR, monday) / 7); if (((w % 2) + 2) % 2) from = addDays(monday, -7); }
+      const to = addDays(from, period === 'week' ? 6 : 13);
+      return { from, to, label: shortRange(from, to) };
+    }
+    if (period === 'year') return { from: d.getFullYear() + '-01-01', to: d.getFullYear() + '-12-31', label: String(d.getFullYear()) };
+    const mb = monthBounds(today, 0); return { from: mb.from, to: mb.to, label: parseDate(mb.from).toLocaleString('en-AU', { month: 'long', year: 'numeric' }) };
+  }
+  // A monthly amount (budget, income target) scaled to a period.
+  function perPeriod(monthly, period) { return round2((Number(monthly) || 0) * 12 / (OVERVIEW_PERIODS[period] || OVERVIEW_PERIODS.month).perYear); }
+
   // ---- Money ----
   const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
   function monthlyEquivalent(amount, freq) { return round2((Number(amount) || 0) * (FREQS[freq] ? FREQS[freq].perYear : 0) / 12); }
@@ -134,15 +163,16 @@ const BudgetLogic = (() => {
     if (!limit) return 'none';
     const r = spent / limit; return r > 1 ? 'over' : r >= BUDGET_WARN ? 'close' : 'ok';
   }
-  function summary(state, today) {
-    const mb = monthBounds(today, 0); const t = totals(countable(state), mb.from, mb.to);
+  function summary(state, today, period) {
+    const per = OVERVIEW_PERIODS[period] ? period : 'month';
+    const mb = periodBounds(today, per); const t = totals(countable(state), mb.from, mb.to);
     const soonEnd = addDays(today, SOON_DAYS);
     const soon = upcomingBills(state.bills, state.loan, today, SOON_DAYS).filter((u) => u.date <= soonEnd);
     const loanMonthly = state.loan && state.loan.enabled ? monthlyEquivalent(state.loan.repayment + (state.loan.extra || 0), state.loan.frequency) : 0;
     const billsMonthly = billsMonthlyTotal(state.bills);
     const budgets = round2(state.categories.filter((c) => c.kind === 'spend').reduce((s, c) => s + (Number(c.limit) || 0), 0));
     const income = Number(state.settings.monthlyIncome) || 0;
-    return Object.assign({}, t, { soonTotal: round2(soon.reduce((s, u) => s + u.amount, 0)), soonCount: soon.length, loanMonthly, billsMonthly, budgets, income, unallocated: round2(income - loanMonthly - billsMonthly - budgets) });
+    return Object.assign({}, t, { period: per, from: mb.from, to: mb.to, rangeLabel: mb.label, incomeForPeriod: perPeriod(income, per), soonTotal: round2(soon.reduce((s, u) => s + u.amount, 0)), soonCount: soon.length, loanMonthly, billsMonthly, budgets, income, unallocated: round2(income - loanMonthly - billsMonthly - budgets) });
   }
 
   // ---- Colour slots: fixed per category, never by rank ----
@@ -177,12 +207,17 @@ const BudgetLogic = (() => {
     const catSlot = (id) => (cats.get(id) ? cats.get(id).slot : 0);
     if (spec.source === 'cashflow') {
       const cf = cashflow(countable(state), today, months);
-      return { labels: cf.map((m) => m.label), series: [{ name: 'Money in', slot: 1, values: cf.map((m) => m.moneyIn) }, { name: 'Money out', slot: 2, values: cf.map((m) => m.moneyOut) }] };
+      const mbs = []; for (let b = months - 1; b >= 0; b--) mbs.push(monthBounds(today, b));
+      return { drill: (si, i) => ({ from: mbs[i].from, to: mbs[i].to, dir: si === 0 ? 'in' : si === 1 ? 'out' : null, countable: true }),
+        labels: cf.map((m) => m.label), series: [{ name: 'Money in', slot: 1, values: cf.map((m) => m.moneyIn) }, { name: 'Money out', slot: 2, values: cf.map((m) => m.moneyOut) }] };
     }
     if (spec.source === 'byCategory') {
       const m = spendByCategory(countable(state), periodFrom(today, months), monthBounds(today, 0).to);
-      const rows = foldOther(Object.keys(m).map((id) => ({ name: catName(id), value: m[id], slot: catSlot(id) })).sort((a, b) => b.value - a.value));
-      return { labels: rows.map((r) => r.name), perPoint: rows.map((r) => r.slot), series: [{ name: 'Spent', slot: 1, values: rows.map((r) => r.value) }] };
+      const rows = foldOther(Object.keys(m).map((id) => ({ id, name: catName(id), value: m[id], slot: catSlot(id) })).sort((a, b) => b.value - a.value));
+      const from = periodFrom(today, months), to = monthBounds(today, 0).to;
+      const otherIds = Object.keys(m).filter((id) => !(catSlot(id) > 0));
+      return { drill: (si, i) => ({ from, to, dir: 'out', countable: true, catIds: rows[i].id ? [rows[i].id] : otherIds }),
+        labels: rows.map((r) => r.name), perPoint: rows.map((r) => r.slot), series: [{ name: 'Spent', slot: 1, values: rows.map((r) => r.value) }] };
     }
     if (spec.source === 'categoryTrend') {
       const mbs = []; for (let b = months - 1; b >= 0; b--) mbs.push(monthBounds(today, b));
@@ -190,12 +225,14 @@ const BudgetLogic = (() => {
       const ids = Object.keys(total).filter((id) => catSlot(id) > 0 && (cats.get(id) || {}).kind !== 'loan').sort((a, b) => total[b] - total[a]).slice(0, 5)
         .sort((a, b) => catSlot(a) - catSlot(b));
       const per = mbs.map((mb) => spendByCategory(countable(state), mb.from, mb.to));
-      return { labels: mbs.map((mb) => mb.label), series: ids.map((id) => ({ name: catName(id), slot: catSlot(id), values: per.map((p) => p[id] || 0) })) };
+      return { drill: (si, i) => ({ from: mbs[i].from, to: mbs[i].to, dir: 'out', countable: true, catIds: si == null ? ids : [ids[si]] }),
+        labels: mbs.map((mb) => mb.label), series: ids.map((id) => ({ name: catName(id), slot: catSlot(id), values: per.map((p) => p[id] || 0) })) };
     }
     if (spec.source === 'budgetVsActual') {
       const mb = monthBounds(today, 0); const m = spendByCategory(countable(state), mb.from, mb.to);
       const cs = state.categories.filter((c) => c.kind === 'spend' && c.limit > 0);
-      return { labels: cs.map((c) => c.name), perPoint: cs.map((c) => c.slot), perPointSeries: 1, series: [{ name: 'Budget', slot: -1, values: cs.map((c) => c.limit) }, { name: 'Spent', slot: 1, values: cs.map((c) => m[c.id] || 0) }] };
+      return { drill: (si, i) => ({ from: mb.from, to: mb.to, dir: 'out', countable: true, catIds: [cs[i].id] }),
+        labels: cs.map((c) => c.name), perPoint: cs.map((c) => c.slot), perPointSeries: 1, series: [{ name: 'Budget', slot: -1, values: cs.map((c) => c.limit) }, { name: 'Spent', slot: 1, values: cs.map((c) => m[c.id] || 0) }] };
     }
     if (spec.source === 'billsByCategory') {
       const m = {}; for (const b of state.bills) m[b.categoryId] = round2((m[b.categoryId] || 0) + monthlyEquivalent(b.amount, b.frequency));
@@ -229,7 +266,9 @@ const BudgetLogic = (() => {
     if (spec.source === 'monthCompare') {
       const key = /^\d{4}-\d{2}$/.test(spec.month || '') ? spec.month : String(today).slice(0, 7);
       const ms = monthlySummary(state, key, today); const rows = ms.categories.slice(0, 10);
-      return { labels: rows.map((r) => r.name), perPoint: rows.map((r) => catSlot(r.categoryId)), perPointSeries: 1,
+      const now = monthBoundsKey(key), was = monthBoundsKey(monthBounds(key + '-15', 1).key);
+      return { drill: (si, i) => Object.assign({ dir: 'out', countable: true, catIds: [rows[i].categoryId || 'none'] }, si === 0 ? { from: was.from, to: was.to } : { from: now.from, to: now.to }),
+        labels: rows.map((r) => r.name), perPoint: rows.map((r) => catSlot(r.categoryId)), perPointSeries: 1,
         series: [{ name: 'Month before', slot: -1, values: rows.map((r) => r.was) }, { name: 'This month', slot: 1, values: rows.map((r) => r.now) }] };
     }
     if (spec.source === 'superHistory') {
@@ -746,7 +785,7 @@ const BudgetLogic = (() => {
   function normaliseState(o) {
     if (!o || typeof o !== 'object') throw new Error('That file isn’t a Budget Board backup.');
     const s = o.settings || {};
-    const settings = { currency: /^[A-Z]{3}$/.test(s.currency) ? s.currency : 'AUD', monthlyIncome: num(s.monthlyIncome, 0) };
+    const settings = { currency: /^[A-Z]{3}$/.test(s.currency) ? s.currency : 'AUD', monthlyIncome: num(s.monthlyIncome, 0), overviewPeriod: OVERVIEW_PERIODS[s.overviewPeriod] ? s.overviewPeriod : 'month' };
     const categories = (Array.isArray(o.categories) ? o.categories : []).filter((c) => c && idOk(c.id)).slice(0, 60).map((c) => ({
       id: c.id, name: str(c.name, 40) || 'Unnamed', kind: ['spend', 'income', 'loan', 'transfer'].includes(c.kind) ? c.kind : 'spend', limit: num(c.limit, 0), slot: Math.round(num(c.slot, 0, SLOTS)),
     }));
@@ -818,7 +857,7 @@ const BudgetLogic = (() => {
     ];
   }
   function emptyState() {
-    return { version: 1, settings: { currency: 'AUD', monthlyIncome: 0 }, categories: defaultCategories(), bills: [],
+    return { version: 1, settings: { currency: 'AUD', monthlyIncome: 0, overviewPeriod: 'month' }, categories: defaultCategories(), bills: [],
       loan: { enabled: false, name: 'Home loan', balance: 0, originalBalance: 0, rate: 6, frequency: 'fortnightly', repayment: 0, offset: 0, extra: 0, nextDue: null, categoryId: 'loan', photo: null },
       transactions: [], charts: defaultCharts(), super: { profile: null, overrides: {}, history: [], returnPreset: 'balanced' }, rules: [], importProfiles: [], dismissed: { recurring: [] }, isExample: false };
   }
@@ -884,7 +923,7 @@ const BudgetLogic = (() => {
     return rows.map((r, i) => r.map((v, j) => (i > 0 && j === 3 ? v : q(v))).join(',')).join('\n');
   }
 
-  return { FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
+  return { OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
     round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, cashflow, budgetStatus, summary,
     nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, cleanMap, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, monthBoundsKey, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, IMPORT_MAX_ROWS, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, superRates, superAge, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, defaultCategories, toCSV };
 })();

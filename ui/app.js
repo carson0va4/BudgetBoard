@@ -55,7 +55,7 @@
 
   // ---- State ----
   let state = null;
-  const ui = { txMonth: 'all', txCat: 'all', txSearch: '', superReal: true, summaryMonth: null };
+  const ui = { txMonth: 'all', txCat: 'all', txSearch: '', txRange: null, superReal: true, summaryMonth: null };
   let fileHandle = null;                 // FileSystemFileHandle of your data file
   let fileStatus = 'none';               // none | connected | needs-permission | error
   let fileError = null, saving = false, saveQueued = false, saveTimer = null;
@@ -531,8 +531,11 @@
   function tableView(data, spec) {
     const isLoan = spec.source === 'loanForecast';
     const t = el('table', null, el('thead', null, el('tr', null, el('th', { text: isLoan ? 'Year' : data.xTitle || '' }), data.series.map((s) => el('th', { class: 'amt', text: s.name })))),
-      el('tbody', null, data.labels.map((lab, i) => el('tr', null, el('td', { text: lab }), data.series.map((s) => el('td', { class: 'amt', text: s.values[i] == null ? '—' : money(s.values[i], 'whole') }))))));
-    return el('details', { class: 'tableview' }, el('summary', { text: 'Show as a table' }), el('div', { class: 'table-wrap' }, t));
+      el('tbody', null, data.labels.map((lab, i) => el('tr', null, el('td', { text: lab }), data.series.map((s, si) => {
+        const v = s.values[i] == null ? '—' : money(s.values[i], 'whole'); const g = s.values[i] && s.slot !== -1 ? drillFrom(data, si, i) : null;
+        return el('td', { class: 'amt' }, g ? el('button', { type: 'button', class: 'linkbtn', text: v, title: 'See these transactions', onclick: () => showRange(g) }) : v);
+      })))));
+    return el('details', { class: 'tableview' }, el('summary', { text: 'Show as a table' + (data.drill ? ' · click a bar or amount to see its transactions' : '') }), el('div', { class: 'table-wrap' }, t));
   }
   function drawPending() {
     if (typeof window.Chart === 'undefined') {
@@ -573,6 +576,14 @@
         options.scales = t === 'hbar' ? { x: valueAxis, y: Object.assign(catAxis, { ticks: Object.assign(catAxis.ticks, { color: ink2 }) }) } : { x: catAxis, y: valueAxis };
         if (t === 'hbar') options.indexAxis = 'y';
       } else options.cutout = '62%';
+      if (data.drill) {
+        options.onHover = (evt, els) => { const c = evt.native && evt.native.target; if (c) c.style.cursor = els.length ? 'pointer' : 'default'; };
+        options.onClick = (evt, els, chart) => {
+          const hit = chart.getElementsAtEventForMode(evt, 'nearest', { intersect: true }, false);
+          const e = hit[0] || els[0]; if (!e) return;
+          const g = drillFrom(data, hit[0] || data.series.length === 1 || t === 'doughnut' ? e.datasetIndex : null, e.index); if (g) showRange(g);
+        };
+      }
       try { live.push(new Chart(p.canvas, { type: t === 'doughnut' ? 'doughnut' : t === 'line' ? 'line' : 'bar', data: { labels: data.labels, datasets }, options })); }
       catch (e) { p.box.replaceChildren(el('p', { class: 'chart-msg', text: 'This chart couldn’t be drawn. Try the table view below.' })); }
     }
@@ -585,17 +596,37 @@
     return el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('div', null, el('h2', { text: title }), sub ? el('div', { class: 'sub', text: sub }) : null), action || null), ...body);
   }
   function goto(page) { if (location.hash !== '#' + page) location.hash = page; else render(); }
-  function filterTx(month, catId) { ui.txMonth = month || 'all'; ui.txCat = catId || 'all'; ui.txSearch = ''; goto('transactions'); }
+  function filterTx(month, catId) { ui.txMonth = month || 'all'; ui.txCat = catId || 'all'; ui.txSearch = ''; ui.txRange = null; goto('transactions'); }
+  // Opens Transactions on exactly the rows behind a figure: a date range, optionally money in/out, some categories, and transfers left out like the totals.
+  function showRange(range) { ui.txMonth = 'all'; ui.txCat = 'all'; ui.txSearch = ''; ui.txRange = range; goto('transactions'); }
+  const noCat = (id) => id == null || id === '' || id === 'none' || id === 'null' || id === 'undefined';
+  function inTxRange(t, g, tIds) {
+    if (t.date < g.from || t.date > g.to) return false;
+    if (g.dir === 'in' && t.amount < 0) return false;
+    if (g.dir === 'out' && t.amount >= 0) return false;
+    if (g.countable && tIds.has(t.categoryId)) return false;
+    if (g.catIds) { const want = noCat(t.categoryId) ? g.catIds.some(noCat) : g.catIds.includes(t.categoryId); if (!want) return false; }
+    return true;
+  }
+  function rangeLabel(g) {
+    const names = g.catIds ? g.catIds.map((id) => (noCat(id) ? 'Uncategorised' : (cat(id) || { name: id }).name)) : [];
+    return [g.dir === 'in' ? 'Money in' : g.dir === 'out' ? (names.length ? '' : 'Money out') : '', names.length > 3 ? names.length + ' categories' : names.join(', '), L.shortRange(g.from, g.to)].filter(Boolean).join(' · ');
+  }
+  function drillFrom(data, si, i) {
+    if (!data.drill) return null;
+    const g = data.drill(si, i); if (!g) return null;
+    return Object.assign(g, { label: rangeLabel(g) });
+  }
   const btn = (text, onclick, cls) => el('button', { type: 'button', class: 'btn ' + (cls || ''), text, onclick });
 
   function tiles(s) {
-    const mk = L.monthKey(today());
+    const noun = L.OVERVIEW_PERIODS[s.period].noun; const range = (dir) => showRange({ from: s.from, to: s.to, dir, countable: true, label: (dir === 'in' ? 'Money in' : 'Money out') + ' · ' + L.shortRange(s.from, s.to) });
     const tile = (label, value, note, onclick, cls) => el(onclick ? 'button' : 'div', { class: 'tile', type: onclick ? 'button' : null, onclick },
       el('span', { class: 'label', text: label }), el('span', { class: 'value ' + (cls || ''), text: value }), el('span', { class: 'note', text: note }));
     return el('div', { class: 'tiles' },
-      tile('Money in this month', money(s.moneyIn, 'whole'), s.income ? 'Target ' + money(s.income, 'whole') + ' a month' : 'Set an income target in Preferences', () => filterTx(mk, 'all')),
-      tile('Money out this month', money(s.moneyOut, 'whole'), 'Bills, loan and spending', () => filterTx(mk, 'all')),
-      tile('Left over this month', (s.net < 0 ? '−' : '') + money(Math.abs(s.net), 'whole'), s.net >= 0 ? 'Ahead so far' : 'Spent more than came in', null, s.net >= 0 ? 'pos' : 'neg'),
+      tile('Money in this ' + noun, money(s.moneyIn, 'whole'), s.income ? 'Target ' + money(s.incomeForPeriod, 'whole') + ' a ' + noun : 'Set an income target in Preferences', () => range('in')),
+      tile('Money out this ' + noun, money(s.moneyOut, 'whole'), 'Bills, loan and spending', () => range('out')),
+      tile('Left over this ' + noun, (s.net < 0 ? '−' : '') + money(Math.abs(s.net), 'whole'), s.net >= 0 ? 'Ahead so far' : 'Spent more than came in', null, s.net >= 0 ? 'pos' : 'neg'),
       tile('Due in the next ' + L.SOON_DAYS + ' days', money(s.soonTotal, 'whole'), s.soonCount + (s.soonCount === 1 ? ' payment' : ' payments') + ' incl. loan', () => goto('bills')));
   }
 
@@ -640,24 +671,27 @@
       el('div', { class: 'card-foot' }, el('span', { text: 'Time left: ' + duration(f.p.periods, l.frequency) }), el('button', { class: 'linkbtn', type: 'button', text: 'Try extra repayments', onclick: () => goto('loan') })));
   }
 
-  function budgetRows(withEdit) {
-    const mb = L.monthBounds(today(), 0); const spent = L.spendByCategory(L.countable(state), mb.from, mb.to);
+  function budgetRows(withEdit, period) {
+    const per = period || 'month'; const noun = L.OVERVIEW_PERIODS[per].noun;
+    const mb = L.periodBounds(today(), per); const spent = L.spendByCategory(L.countable(state), mb.from, mb.to);
+    const lim = (c) => (per === 'month' ? c.limit : L.perPeriod(c.limit, per));
     const cs = state.categories.filter((c) => c.kind === 'spend' && (c.limit > 0 || spent[c.id]));
     cs.sort((a, b) => (b.limit > 0) - (a.limit > 0) || (spent[b.id] || 0) - (spent[a.id] || 0));
-    if (!cs.length) return el('div', { class: 'empty' }, el('p', { text: 'No spending this month yet.' }));
+    if (!cs.length) return el('div', { class: 'empty' }, el('p', { text: 'No spending this ' + noun + ' yet.' }));
     return el('div', { class: 'rows' }, cs.map((c) => {
-      const s = spent[c.id] || 0; const st = L.budgetStatus(s, c.limit);
-      const pill = st === 'over' ? el('span', { class: 'pill over', text: '▲ Over by ' + money(s - c.limit, 'whole') })
-        : st === 'close' ? el('span', { class: 'pill close', text: '● ' + money(c.limit - s, 'whole') + ' left' })
-          : st === 'ok' ? el('span', { class: 'pill ok', text: '✓ ' + money(c.limit - s, 'whole') + ' left' }) : el('span', { class: 'pill', text: 'No limit' });
-      return el('div', { class: 'budget-row', role: 'button', tabindex: '0', title: 'See ' + c.name + ' transactions this month', onclick: () => (withEdit ? categoryForm(c) : filterTx(L.monthKey(today()), c.id)), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } },
-        el('div', { class: 'budget-top' }, el('span', { class: 'name' }, catDot(c.id), c.name), el('span', { class: 'amt small' }, el('b', { text: money(s, 'whole') }), c.limit ? el('span', { class: 'muted', text: ' of ' + money(c.limit, 'whole') }) : null)),
-        c.limit ? el('div', { class: 'budget-top' }, el('div', { class: 'meter ' + st, style: 'flex:1' }, el('i', { style: 'width:' + Math.min(100, (s / c.limit) * 100).toFixed(1) + '%' })), pill) : el('div', { class: 'budget-top' }, el('span', { class: 'muted small', text: 'Spent this month' }), pill));
+      const s = spent[c.id] || 0; const limit = lim(c); const st = L.budgetStatus(s, limit);
+      const pill = st === 'over' ? el('span', { class: 'pill over', text: '▲ Over by ' + money(s - limit, 'whole') })
+        : st === 'close' ? el('span', { class: 'pill close', text: '● ' + money(limit - s, 'whole') + ' left' })
+          : st === 'ok' ? el('span', { class: 'pill ok', text: '✓ ' + money(limit - s, 'whole') + ' left' }) : el('span', { class: 'pill', text: 'No limit' });
+      return el('div', { class: 'budget-row', role: 'button', tabindex: '0', title: 'See ' + c.name + ' transactions this ' + noun, onclick: () => (withEdit ? categoryForm(c) : showRange({ from: mb.from, to: mb.to, dir: 'out', countable: true, catIds: [c.id], label: c.name + ' · ' + L.shortRange(mb.from, mb.to) })), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } },
+        el('div', { class: 'budget-top' }, el('span', { class: 'name' }, catDot(c.id), c.name), el('span', { class: 'amt small' }, el('b', { text: money(s, 'whole') }), limit ? el('span', { class: 'muted', text: ' of ' + money(limit, 'whole') }) : null)),
+        limit ? el('div', { class: 'budget-top' }, el('div', { class: 'meter ' + st, style: 'flex:1' }, el('i', { style: 'width:' + Math.min(100, (s / limit) * 100).toFixed(1) + '%' })), pill) : el('div', { class: 'budget-top' }, el('span', { class: 'muted small', text: 'Spent this ' + noun }), pill));
     }));
   }
   function widgetSpending() {
-    const mb = L.monthBounds(today(), 0); const left = L.daysBetween(today(), mb.to);
-    return card('Spending this month', left + (left === 1 ? ' day' : ' days') + ' to go · tap a category to see its transactions', btn('Budgets', () => goto('spending'), 'small ghost'), budgetRows(false));
+    const per = state.settings.overviewPeriod || 'month'; const mb = L.periodBounds(today(), per); const left = L.daysBetween(today(), mb.to);
+    const scaled = per !== 'month' && state.categories.some((c) => c.kind === 'spend' && c.limit > 0) ? ' · monthly budgets scaled to a ' + L.OVERVIEW_PERIODS[per].noun : '';
+    return card('Spending this ' + L.OVERVIEW_PERIODS[per].noun, left + (left === 1 ? ' day' : ' days') + ' to go' + scaled + ' · tap a category to see its transactions', btn('Budgets', () => goto('spending'), 'small ghost'), budgetRows(false, per));
   }
   function txRow(t) {
     return el('div', { class: 'row click', role: 'button', tabindex: '0', onclick: () => txForm(t), onkeydown: (e) => { if (e.key === 'Enter') txForm(t); } },
@@ -674,8 +708,12 @@
 
   // ---- Pages ----
   function pageOverview() {
-    const s = L.summary(state, today());
-    return el('div', { class: 'stack' }, tiles(s),
+    const per = state.settings.overviewPeriod || 'month';
+    const s = L.summary(state, today(), per);
+    const pick = seg(Object.entries(L.OVERVIEW_PERIODS).map(([v, o]) => [v, o.label]), per, (v) => { if (v !== per) commit((st) => { st.settings.overviewPeriod = v; }, null); }, 'Show the overview by');
+    return el('div', { class: 'stack' },
+      el('div', { class: 'period-bar' }, pick, el('span', { class: 'muted small', text: s.rangeLabel })),
+      tiles(s),
       el('div', { class: 'grid' }, widgetBills(), widgetLoan(), widgetSpending(), widgetRecent(), widgetSuper()),
       el('div', { class: 'section-head' }, el('div', null, el('h2', { text: 'Your charts' }), el('p', { class: 'muted small', text: 'Build any chart from your ledger. Use Edit on a chart to change or remove it.' })), btn('+ Add chart', () => chartForm(), 'primary')),
       state.charts.length ? el('div', { class: 'charts' }, state.charts.map((c) => chartCard(c))) : el('div', { class: 'card' }, el('div', { class: 'empty' }, el('p', { text: 'No charts yet.' }), btn('Add a chart', () => chartForm(), 'primary'))));
@@ -683,12 +721,13 @@
 
   function filteredTx() {
     const q = ui.txSearch.toLowerCase();
-    return state.transactions.filter((t) => (ui.txMonth === 'all' || L.monthKey(t.date) === ui.txMonth) && (ui.txCat === 'all' || (ui.txCat === 'none' ? !t.categoryId : t.categoryId === ui.txCat)) && (!q || t.description.toLowerCase().includes(q)));
+    const g = ui.txRange; const tIds = g ? L.transferIds(state) : null;
+    return state.transactions.filter((t) => (!g || inTxRange(t, g, tIds)) && (ui.txMonth === 'all' || L.monthKey(t.date) === ui.txMonth) && (ui.txCat === 'all' || (ui.txCat === 'none' ? !t.categoryId : t.categoryId === ui.txCat)) && (!q || t.description.toLowerCase().includes(q)));
   }
   function pageTransactions() {
     const months = [...new Set(state.transactions.map((t) => L.monthKey(t.date)))].sort().reverse();
     if (ui.txMonth !== 'all' && !months.includes(ui.txMonth)) months.unshift(ui.txMonth);
-    const monthSel = el('select', { id: 'txMonth', 'aria-label': 'Month', onchange: (e) => { ui.txMonth = e.target.value; updateTable(); } },
+    const monthSel = el('select', { id: 'txMonth', 'aria-label': 'Month', onchange: (e) => { ui.txMonth = e.target.value; if (ui.txRange) { ui.txRange = null; render(); } else updateTable(); } },
       el('option', { value: 'all', text: 'All months' }), months.map((m) => el('option', { value: m, text: L.parseDate(m + '-01').toLocaleDateString('en-AU', { month: 'long', year: 'numeric' }) })));
     monthSel.value = ui.txMonth;
     const catSel = el('select', { id: 'txCat', 'aria-label': 'Category', onchange: (e) => { ui.txCat = e.target.value; updateTable(); } },
@@ -709,7 +748,8 @@
     }
     updateTable();
     return el('div', { class: 'stack' }, el('section', { class: 'card' },
-      el('div', { class: 'filters' }, monthSel, catSel, search, btn('Clear filters', () => { ui.txMonth = 'all'; ui.txCat = 'all'; ui.txSearch = ''; render(); }, 'ghost small'), btn('Import CSV…', () => goto('import'), 'small primary')),
+      el('div', { class: 'filters' }, ui.txRange ? el('span', { class: 'chip-filter' }, el('span', { text: ui.txRange.label || rangeLabel(ui.txRange) }), el('button', { type: 'button', class: 'chip-x', 'aria-label': 'Remove this filter', title: 'Remove this filter', text: '×', onclick: () => { ui.txRange = null; render(); } })) : null,
+        monthSel, catSel, search, btn('Clear filters', () => { ui.txMonth = 'all'; ui.txCat = 'all'; ui.txSearch = ''; ui.txRange = null; render(); }, 'ghost small'), btn('Import CSV…', () => goto('import'), 'small primary')),
       sumLine, host,
       el('div', { class: 'card-foot' }, el('span', { text: 'Tip: change a category right in the list (other transactions from the same shop follow), or click a row to edit or delete it.' }), el('span', { class: 'top-actions' }, btn('Copy as CSV', copyCSV, 'small'), btn('Download CSV', () => saveFile('budget-transactions-' + today() + '.csv', L.toCSV(state)), 'small')))), rulesCard(true));
   }
@@ -1196,7 +1236,7 @@
     commit((s) => { res = L.applyImport(s, rows, { rules: newRules, layout, today: today(), newId: (p) => p + uid() }); if (s.isExample) s.isExample = false; }, null);
     const parts = [res.billsPaid ? res.billsPaid + (res.billsPaid === 1 ? ' bill' : ' bills') + ' marked paid' : '', res.loanPaid ? res.loanPaid + ' loan repayment' + (res.loanPaid === 1 ? '' : 's') : '', res.transfers ? res.transfers + ' transfer' + (res.transfers === 1 ? '' : 's') : '', res.rules ? res.rules + (res.rules === 1 ? ' rule' : ' rules') + ' saved' : ''].filter(Boolean);
     const regular = L.findRecurring(state, today()).length;
-    imp = null; ui.txMonth = 'all'; ui.txCat = 'all'; ui.txSearch = ''; goto('transactions');
+    imp = null; ui.txMonth = 'all'; ui.txCat = 'all'; ui.txSearch = ''; ui.txRange = null; goto('transactions');
     toast('Imported ' + res.added + (res.added === 1 ? ' transaction' : ' transactions') + (parts.length ? ' · ' + parts.join(' · ') : '') + (regular ? ' · ' + regular + ' regular payment' + (regular === 1 ? '' : 's') + ' found on the Bills page' : ''), () => { undoLast(); });
   }
 
