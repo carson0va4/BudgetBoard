@@ -825,17 +825,17 @@ const BudgetLogic = (() => {
     const broad = ['uber', 'apple', 'google', 'amazon', 'paypal', 'square', 'the', 'microsoft', 'ebay'];
     return (w[0].length >= 4 && !broad.includes(w[0])) || w.length === 1 ? w[0] : w.slice(0, 2).join(' ');
   }
-  const wordHas = (text, pat) => { if (!pat) return false; const t = ' ' + String(text).toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ') + ' '; return t.includes(' ' + pat.toLowerCase().trim() + ' ') || (pat.length >= 5 && t.includes(pat.toLowerCase().trim())); };
+  const wordHas = (text, pat) => { if (!pat) return false; const t = ' ' + String(text).toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ') + ' '; return t.includes(' ' + pat.toLowerCase().trim() + ' ') || (pat.length >= 5 && t.includes(' ' + pat.toLowerCase().trim())); };
   // Common Australian merchants → the app's default categories. Only used when that category still exists.
   const MERCHANT_WORDS = [
     ['loan', ['home loan', 'mortgage', 'loan repayment']],
-    ['groceries', ['woolworths', 'woolies', 'coles', 'aldi', 'iga', 'foodworks', 'harris farm', 'costco', 'drakes', 'spudshed', 'supa iga', 'friendly grocer']],
-    ['eating', ['uber eats', 'menulog', 'doordash', 'mcdonalds', 'mcdonald', 'kfc', 'hungry jacks', 'dominos', 'domino', 'guzman', 'subway', 'grill d', 'red rooster', 'nandos', 'oporto', 'zambrero', 'sushi', 'pizza', 'cafe', 'coffee', 'restaurant', 'bakery', 'starbucks', 'boost juice', 'gyg']],
-    ['transport', ['ampol', 'caltex', 'shell', 'bp', 'united petroleum', 'liberty', 'puma energy', 'metro petroleum', 'opal', 'myki', 'go card', 'translink', 'linkt', 'transurban', 'etoll', 'citylink', 'uber trip', 'didi', 'ola', '13cabs', 'parking', 'secure parking', 'wilson parking', 'qantas', 'virgin australia', 'jetstar', 'service nsw', 'vicroads', 'rego']],
-    ['utilities', ['agl', 'origin', 'energyaustralia', 'red energy', 'alinta', 'simply energy', 'powershop', 'telstra', 'optus', 'vodafone', 'tpg', 'iinet', 'aussie broadband', 'superloop', 'belong', 'amaysim', 'boost mobile', 'sydney water', 'yarra valley water', 'sa water', 'urban utilities', 'council', 'water']],
-    ['subs', ['netflix', 'spotify', 'disney plus', 'disney', 'stan', 'binge', 'kayo', 'foxtel', 'paramount', 'apple com bill', 'apple com', 'itunes', 'google', 'youtube', 'amazon prime', 'prime video', 'microsoft', 'adobe', 'audible', 'patreon', 'chatgpt', 'openai', 'claude ai', 'anthropic', 'dropbox', 'icloud']],
+    ['groceries', ['woolworths', 'woolies', 'coles', 'aldi', 'iga', 'foodworks', 'harris farm', 'costco', 'drakes', 'spudshed', 'supa iga', 'friendly grocer', 'foodland', 'ritchies', 'romeos', 'butcher', 'fruit market', 'farmers market', 'grocer', 'supermarket']],
+    ['eating', ['uber eats', 'menulog', 'doordash', 'mcdonalds', 'mcdonald', 'kfc', 'hungry jacks', 'dominos', 'domino', 'guzman', 'subway', 'grill d', 'red rooster', 'nandos', 'oporto', 'zambrero', 'sushi', 'pizza', 'cafe', 'coffee', 'restaurant', 'bakery', 'starbucks', 'boost juice', 'gyg', 'grill', 'bistro', 'kebab', 'burger', 'noodle', 'thai', 'tavern', 'hotel', 'pub', 'brewery', 'roll', 'chicken', 'donut', 'doughnut', 'gelato', 'espresso', 'eatery', 'dining', 'takeaway', 'carls jr', 'taco bell', 'pie face', 'muffin break', 'gloria jeans', 'mad mex', 'schnitz']],
+    ['transport', ['ampol', 'caltex', 'shell', 'bp', 'united petroleum', 'liberty', 'puma energy', 'metro petroleum', 'opal', 'myki', 'go card', 'translink', 'linkt', 'transurban', 'etoll', 'citylink', 'uber trip', 'didi', 'ola', '13cabs', 'parking', 'secure parking', 'wilson parking', 'qantas', 'virgin australia', 'jetstar', 'service nsw', 'vicroads', 'rego', '7 eleven', '7-eleven', 'eg fuel', 'astron', 'automobiles', 'automotive', 'mechanic', 'motors', 'tyres', 'tyre', 'car wash', 'carwash', 'repco', 'supercheap', 'autobarn', 'ultra tune', 'midas', 'bob jane', 'beaurepaires', 'mycar', 'smash repair', 'transport for nsw', 'department of transport', 'tolls', 'e toll']],
+    ['utilities', ['agl', 'origin', 'energyaustralia', 'red energy', 'alinta', 'simply energy', 'powershop', 'telstra', 'optus', 'vodafone', 'tpg', 'iinet', 'aussie broadband', 'superloop', 'belong', 'amaysim', 'boost mobile', 'dodo', 'lumo', 'momentum energy', 'globird', 'ovo energy', 'tango energy', 'kogan mobile', 'felix mobile', 'circles life', 'exetel', 'leaptel', 'launtel', 'synergy', 'ergon', 'energex', 'jemena', 'actewagl', 'aurora energy', 'sydney water', 'yarra valley water', 'sa water', 'urban utilities', 'council', 'water']],
+    ['subs', ['netflix', 'spotify', 'disney plus', 'disney', 'stan', 'binge', 'kayo', 'foxtel', 'paramount', 'apple com bill', 'apple com', 'itunes', 'google', 'youtube', 'amazon prime', 'prime video', 'microsoft', 'adobe', 'audible', 'patreon', 'chatgpt', 'openai', 'claude ai', 'anthropic', 'dropbox', 'icloud', 'crunchyroll', 'hbo', 'nintendo', 'playstation', 'xbox', 'canva', 'linkedin', 'duolingo']],
     ['insurance', ['nrma', 'aami', 'budget direct', 'allianz', 'medibank', 'bupa', 'hcf', 'nib', 'ahm', 'racv', 'racq', 'rac', 'suncorp', 'youi', 'gio', 'qbe', 'real insurance', 'tal', 'insurance']],
-    ['health', ['chemist warehouse', 'priceline', 'terry white', 'pharmacy', 'chemist', 'medical', 'medicare', 'dental', 'dentist', 'physio', 'pathology', 'hospital', 'optometrist', 'specsavers', 'anytime fitness', 'fitness first', 'gym', 'snap fitness', 'jetts']],
+    ['health', ['chemist warehouse', 'priceline', 'terry white', 'pharmacy', 'chemist', 'medical', 'medicare', 'dental', 'dentist', 'physio', 'pathology', 'hospital', 'optometrist', 'specsavers', 'anytime fitness', 'fitness first', 'gym', 'snap fitness', 'jetts', 'clinic', 'doctor', 'medical centre', 'radiology', 'chiro', 'podiatr', 'psycholog', 'blooms the chemist', 'amcal', 'discount drug', 'healthengine', 'hotdoc']],
     ['income', ['salary', 'payroll', 'wages', 'pay ', 'ato refund', 'tax refund', 'centrelink', 'dividend', 'interest credit', 'interest paid']],
   ];
   function categoriseContext(state) {
@@ -870,12 +870,30 @@ const BudgetLogic = (() => {
   function countable(state) { const ids = transferIds(state); return ids.size ? state.transactions.filter((t) => !ids.has(t.categoryId)) : state.transactions; }
   // Clear signs of moving money between your own accounts or paying off your own card.
   const TRANSFER_STRONG = ['own account', 'to savings', 'from savings', 'savings transfer', 'to offset', 'from offset', 'credit card payment', 'card repayment',
-    'payment received thank you', 'payment thank you', 'thank you payment', 'payment received', 'cc payment', 'linked account'];
+    'payment received thank you', 'payment thank you', 'thank you payment', 'payment received', 'cc payment', 'linked account', 'initial transfer', 'sweep', 'round up', 'roundup', 'bonus saver'];
   // "Transfer to …" alone is often paying someone else, so it only counts with an account sign or a matching amount on the other side.
   const TRANSFER_WEAK = ['transfer to', 'transfer from', 'tfr to', 'tfr from', 'internet transfer', 'online transfer', 'netbank transfer', 'mobile transfer', 'osko to', 'osko from'];
   const accountSign = (desc) => /\bx{2,}\d{3,}\b|\bsavings\b|\boffset\b|\baccount\b|\bacc\b|\bbsb\b/i.test(String(desc));
   const looksLikeTransfer = (desc) => TRANSFER_STRONG.some((w) => wordHas(desc, w)) || (TRANSFER_WEAK.some((w) => wordHas(desc, w)) && accountSign(desc));
   const mentionsTransfer = (desc) => looksLikeTransfer(desc) || TRANSFER_WEAK.some((w) => wordHas(desc, w));
+  // The person named in "Transfer to Jane Citizen …" / "Osko from Jane Citizen": first two words after the phrase.
+  const NOT_NAMES = new Set(['other', 'another', 'bank', 'account', 'acc', 'savings', 'offset', 'netbank', 'commbank', 'app', 'mobile', 'internet', 'online', 'the', 'my', 'a', 'card', 'loan', 'credit', 'everyday', 'xx', 'ref']);
+  function transferName(desc) {
+    const m = /\b(?:transfer|tfr|osko|payid|pay id|fast transfer)\s+(to|from)\s+([a-z][a-z'-]*)(?:\s+([a-z][a-z'-]*))?/i.exec(String(desc || ''));
+    if (!m) return null;
+    const a = m[2].toLowerCase(), b = (m[3] || '').toLowerCase();
+    if (NOT_NAMES.has(a) || a.length < 2) return null;
+    return { dir: m[1].toLowerCase(), name: b && !NOT_NAMES.has(b) ? a + ' ' + b : a };
+  }
+  // Names that are probably yours: money goes both to and from them, or you've already put their transfers in a transfer category.
+  function ownNames(state, descs) {
+    const to = new Set(), from = new Set(), own = new Set();
+    const tIds = transferIds(state);
+    for (const t of state.transactions) { const n = transferName(t.description); if (!n) continue; (n.dir === 'to' ? to : from).add(n.name); if (tIds.has(t.categoryId)) own.add(n.name); }
+    for (const d of descs) { const n = transferName(d); if (n) (n.dir === 'to' ? to : from).add(n.name); }
+    for (const n of to) if (from.has(n) && n.includes(' ')) own.add(n);
+    return own;
+  }
   const TRANSFER_DAYS = 3;   // a matching opposite amount within this many days counts as the other side of a transfer
 
   // ---- Matching imported rows to bills and loan repayments ----
@@ -907,12 +925,17 @@ const BudgetLogic = (() => {
   function prepareImport(state, items) {
     const ctx = categoriseContext(state);
     const tIds = transferIds(state); const transferCat = [...tIds][0] || null;
+    const mine = transferCat ? ownNames(state, items.map((it) => it.description)) : new Set();
     const existing = new Set(state.transactions.map((t) => t.date + '|' + round2(t.amount).toFixed(2) + '|' + merchantKey(t.description)));
     const rows = items.map((it, i) => {
       const c = categorise(state, ctx, it.description, it.amount);
       const dup = existing.has(it.date + '|' + it.amount.toFixed(2) + '|' + merchantKey(it.description));
       const row = Object.assign({ key: 'r' + i, merchant: merchantKey(it.description), include: !dup, duplicate: dup, manual: false }, it, c);
       if (transferCat && c.source !== 'rule' && looksLikeTransfer(it.description)) Object.assign(row, { categoryId: transferCat, source: 'transfer', why: 'Looks like a transfer between your accounts' });
+      else if (transferCat && c.source !== 'rule' && c.source !== 'history') {
+        const n = transferName(it.description);
+        if (n && mine.has(n.name)) Object.assign(row, { categoryId: transferCat, source: 'transfer', why: 'Moved ' + n.dir + ' your own account (' + n.name.replace(/\b[a-z]/g, (c) => c.toUpperCase()) + ')' });
+      }
       return row;
     });
     if (transferCat) {
@@ -1238,7 +1261,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
 (() => {
   'use strict';
   const L = BudgetLogic;
-  const APP_VERSION = '0.8.2';  // filled in from Directory.Build.props by ui/build.py
+  const APP_VERSION = '0.8.3';  // filled in from Directory.Build.props by ui/build.py
 
   // ---- Tweakable constants ----
   const TEAL = '#0e7f81';               // default accent (custom accent overrides it)
@@ -1559,7 +1582,8 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
         { id: 'description', label: 'Description', value: t ? t.description : '', placeholder: 'e.g. Woolworths' },
         [{ id: 'date', label: 'Date', type: 'date', value: t ? t.date : today() },
           { id: 'categoryId', label: 'Category', type: 'select', value: t ? t.categoryId || '' : (isIn ? 'income' : 'groceries'), options: catOptions(['spend', 'income', 'loan', 'transfer'], true) }],
-      ].concat(t && !t.loan && L.rulePatternFor(t.description) ? [{ id: 'remember', label: 'Use this category for “' + L.rulePatternFor(t.description) + '” in future imports', type: 'checkbox', value: false }] : []),
+      ].concat(t && sameShop(t).length ? [{ id: 'alsoSame', label: 'Also change the ' + sameShop(t).length + ' other “' + L.prettyName(t.description) + '” ' + (sameShop(t).length === 1 ? 'transaction' : 'transactions') + ' in ' + ((cat(t.categoryId) || { name: 'Uncategorised' }).name) + ' too', type: 'checkbox', value: true }] : [])
+        .concat(t && !t.loan && L.rulePatternFor(t.description) ? [{ id: 'remember', label: 'Use this category for “' + L.rulePatternFor(t.description) + '” in future imports', type: 'checkbox', value: false }] : []),
       submit: t ? 'Save' : 'Add',
       danger: t ? { label: 'Delete', onClick: () => deleteTx(t.id) } : null,
       onBuild: (inp) => inp.kind.addEventListener('change', () => { if (!t) inp.categoryId.value = inp.kind.value === 'in' ? 'income' : (state.categories.find((c) => c.kind === 'spend') || { id: '' }).id; }),
@@ -1569,13 +1593,32 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
         const amount = L.round2(v.kind === 'in' ? v.amount : -v.amount);
         const row = { date: v.date, description: v.description.slice(0, 80) || (v.kind === 'in' ? 'Money in' : 'Money out'), amount, categoryId: v.categoryId || null };
         const pattern = t && v.remember && row.categoryId ? L.rulePatternFor(row.description) : '';
+        const alsoIds = t && v.alsoSame && row.categoryId !== (t.categoryId || null) ? sameShop(t).map((x) => x.id) : [];
         if (t) commit((s) => {
           Object.assign(s.transactions.find((x) => x.id === t.id), row);
+          for (const x of s.transactions) if (alsoIds.includes(x.id)) x.categoryId = row.categoryId;
           if (pattern) { s.rules = s.rules || []; const ex = s.rules.find((x) => x.pattern === pattern); if (ex) ex.categoryId = row.categoryId; else s.rules.push({ id: uid(), pattern, categoryId: row.categoryId }); }
-        }, pattern ? 'Transaction updated and rule saved for “' + pattern + '”' : 'Transaction updated');
+        }, (alsoIds.length ? 'Changed this and ' + alsoIds.length + ' other ' + (alsoIds.length === 1 ? 'transaction' : 'transactions') : 'Transaction updated') + (pattern ? '; rule saved for “' + pattern + '”' : ''));
         else commit((s) => s.transactions.push(Object.assign({ id: uid() }, row)), 'Added ' + signed(amount) + ' · ' + row.description);
       },
     });
+  }
+  // Other transactions from the same shop that are in the same category as this one (bill and loan payments left alone).
+  function sameShop(t) {
+    const k = L.merchantKey(t.description); if (!k) return [];
+    const w = L.rulePatternFor(t.description); const wide = w.length >= 4;
+    return state.transactions.filter((x) => x.id !== t.id && !x.loan && (x.categoryId || null) === (t.categoryId || null) && (L.merchantKey(x.description) === k || (wide && L.rulePatternFor(x.description) === w)));
+  }
+  // Category picker in the Transactions table: changes this transaction and the same shop's others that were in the same category.
+  function txCatSelect(t) {
+    const s = el('select', { class: 'tx-cat', 'aria-label': 'Category for ' + t.description, onclick: (e) => e.stopPropagation(), onkeydown: (e) => e.stopPropagation(),
+      onchange: (e) => {
+        const to = e.target.value || null; const ids = [t.id].concat(sameShop(t).map((x) => x.id));
+        commit((st) => { for (const x of st.transactions) if (ids.includes(x.id)) x.categoryId = to; },
+          (ids.length > 1 ? 'Moved ' + ids.length + ' “' + L.prettyName(t.description) + '” transactions to ' : 'Moved to ') + ((cat(to) || { name: 'Uncategorised' }).name));
+      } }, catOptions(['spend', 'income', 'loan', 'transfer'], true).map((o) => el('option', { value: o.value, text: o.label })));
+    s.value = t.categoryId || '';
+    return el('div', { class: 'cat-pick' }, catDot(t.categoryId), s);
   }
   function deleteTx(id) {
     const t = state.transactions.find((x) => x.id === id); if (!t) return;
@@ -1920,14 +1963,14 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
         el('thead', null, el('tr', null, el('th', { text: 'Date' }), el('th', { text: 'Description' }), el('th', { text: 'Category' }), el('th', { class: 'amt', text: 'Amount' }))),
         el('tbody', null, rows.slice(0, TABLE_ROWS).map((t) => el('tr', { class: 'click', tabindex: '0', onclick: () => txForm(t), onkeydown: (e) => { if (e.key === 'Enter') txForm(t); } },
           el('td', { class: 'num', text: fmtDate(t.date, true) }), el('td', null, t.description, t.billId ? el('span', { class: 'pill auto', style: 'margin-left:8px', text: 'Bill' }) : null, t.loan ? el('span', { class: 'pill auto', style: 'margin-left:8px', text: money(t.loan.principal, 'whole') + ' principal' }) : null),
-          el('td', null, catLabel(t.categoryId)), el('td', { class: 'amt ' + (t.amount >= 0 ? 'pos' : ''), text: signed(t.amount) }))))));
+          el('td', null, t.loan ? catLabel(t.categoryId) : txCatSelect(t)), el('td', { class: 'amt ' + (t.amount >= 0 ? 'pos' : ''), text: signed(t.amount) }))))));
       if (rows.length > TABLE_ROWS) host.append(el('p', { class: 'muted small', style: 'padding:10px', text: 'Showing the latest ' + TABLE_ROWS + '. Narrow the filters to see older ones.' }));
     }
     updateTable();
     return el('div', { class: 'stack' }, el('section', { class: 'card' },
       el('div', { class: 'filters' }, monthSel, catSel, search, btn('Clear filters', () => { ui.txMonth = 'all'; ui.txCat = 'all'; ui.txSearch = ''; render(); }, 'ghost small'), btn('Import CSV…', () => goto('import'), 'small primary')),
       sumLine, host,
-      el('div', { class: 'card-foot' }, el('span', { text: 'Tip: click a row to edit or delete it.' }), el('span', { class: 'top-actions' }, btn('Copy as CSV', copyCSV, 'small'), btn('Download CSV', () => saveFile('budget-transactions-' + today() + '.csv', L.toCSV(state)), 'small')))), rulesCard(true));
+      el('div', { class: 'card-foot' }, el('span', { text: 'Tip: change a category right in the list (other transactions from the same shop follow), or click a row to edit or delete it.' }), el('span', { class: 'top-actions' }, btn('Copy as CSV', copyCSV, 'small'), btn('Download CSV', () => saveFile('budget-transactions-' + today() + '.csv', L.toCSV(state)), 'small')))), rulesCard(true));
   }
 
   function pageBills() {
@@ -2243,8 +2286,10 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     row.categoryId = catId || null; row.manual = true; row.source = catId ? 'manual' : 'none'; row.why = catId ? 'You chose this' : 'You cleared the category';
     imp.sticky.add(row.key);
     let others = 0;
-    if (row.merchant) for (const p of imp.prep) {
-      if (p === row || p.manual || p.merchant !== row.merchant || p.duplicate) continue;
+    const word = L.rulePatternFor(row.description); const wide = word.length >= 4;
+    if (row.merchant || wide) for (const p of imp.prep) {
+      if (p === row || p.manual || p.duplicate) continue;
+      if (p.merchant !== row.merchant && !(wide && L.rulePatternFor(p.description) === word)) continue;
       if (catId && p.categoryId !== catId) { p.categoryId = catId; p.source = 'group'; p.why = 'Same shop as a row you changed'; p.groupOf = row.key; others++; imp.sticky.add(p.key); }
       else if (!catId && p.groupOf === row.key) { restore(p); others++; }
     }

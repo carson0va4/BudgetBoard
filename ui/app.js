@@ -323,7 +323,8 @@
         { id: 'description', label: 'Description', value: t ? t.description : '', placeholder: 'e.g. Woolworths' },
         [{ id: 'date', label: 'Date', type: 'date', value: t ? t.date : today() },
           { id: 'categoryId', label: 'Category', type: 'select', value: t ? t.categoryId || '' : (isIn ? 'income' : 'groceries'), options: catOptions(['spend', 'income', 'loan', 'transfer'], true) }],
-      ].concat(t && !t.loan && L.rulePatternFor(t.description) ? [{ id: 'remember', label: 'Use this category for “' + L.rulePatternFor(t.description) + '” in future imports', type: 'checkbox', value: false }] : []),
+      ].concat(t && sameShop(t).length ? [{ id: 'alsoSame', label: 'Also change the ' + sameShop(t).length + ' other “' + L.prettyName(t.description) + '” ' + (sameShop(t).length === 1 ? 'transaction' : 'transactions') + ' in ' + ((cat(t.categoryId) || { name: 'Uncategorised' }).name) + ' too', type: 'checkbox', value: true }] : [])
+        .concat(t && !t.loan && L.rulePatternFor(t.description) ? [{ id: 'remember', label: 'Use this category for “' + L.rulePatternFor(t.description) + '” in future imports', type: 'checkbox', value: false }] : []),
       submit: t ? 'Save' : 'Add',
       danger: t ? { label: 'Delete', onClick: () => deleteTx(t.id) } : null,
       onBuild: (inp) => inp.kind.addEventListener('change', () => { if (!t) inp.categoryId.value = inp.kind.value === 'in' ? 'income' : (state.categories.find((c) => c.kind === 'spend') || { id: '' }).id; }),
@@ -333,13 +334,32 @@
         const amount = L.round2(v.kind === 'in' ? v.amount : -v.amount);
         const row = { date: v.date, description: v.description.slice(0, 80) || (v.kind === 'in' ? 'Money in' : 'Money out'), amount, categoryId: v.categoryId || null };
         const pattern = t && v.remember && row.categoryId ? L.rulePatternFor(row.description) : '';
+        const alsoIds = t && v.alsoSame && row.categoryId !== (t.categoryId || null) ? sameShop(t).map((x) => x.id) : [];
         if (t) commit((s) => {
           Object.assign(s.transactions.find((x) => x.id === t.id), row);
+          for (const x of s.transactions) if (alsoIds.includes(x.id)) x.categoryId = row.categoryId;
           if (pattern) { s.rules = s.rules || []; const ex = s.rules.find((x) => x.pattern === pattern); if (ex) ex.categoryId = row.categoryId; else s.rules.push({ id: uid(), pattern, categoryId: row.categoryId }); }
-        }, pattern ? 'Transaction updated and rule saved for “' + pattern + '”' : 'Transaction updated');
+        }, (alsoIds.length ? 'Changed this and ' + alsoIds.length + ' other ' + (alsoIds.length === 1 ? 'transaction' : 'transactions') : 'Transaction updated') + (pattern ? '; rule saved for “' + pattern + '”' : ''));
         else commit((s) => s.transactions.push(Object.assign({ id: uid() }, row)), 'Added ' + signed(amount) + ' · ' + row.description);
       },
     });
+  }
+  // Other transactions from the same shop that are in the same category as this one (bill and loan payments left alone).
+  function sameShop(t) {
+    const k = L.merchantKey(t.description); if (!k) return [];
+    const w = L.rulePatternFor(t.description); const wide = w.length >= 4;
+    return state.transactions.filter((x) => x.id !== t.id && !x.loan && (x.categoryId || null) === (t.categoryId || null) && (L.merchantKey(x.description) === k || (wide && L.rulePatternFor(x.description) === w)));
+  }
+  // Category picker in the Transactions table: changes this transaction and the same shop's others that were in the same category.
+  function txCatSelect(t) {
+    const s = el('select', { class: 'tx-cat', 'aria-label': 'Category for ' + t.description, onclick: (e) => e.stopPropagation(), onkeydown: (e) => e.stopPropagation(),
+      onchange: (e) => {
+        const to = e.target.value || null; const ids = [t.id].concat(sameShop(t).map((x) => x.id));
+        commit((st) => { for (const x of st.transactions) if (ids.includes(x.id)) x.categoryId = to; },
+          (ids.length > 1 ? 'Moved ' + ids.length + ' “' + L.prettyName(t.description) + '” transactions to ' : 'Moved to ') + ((cat(to) || { name: 'Uncategorised' }).name));
+      } }, catOptions(['spend', 'income', 'loan', 'transfer'], true).map((o) => el('option', { value: o.value, text: o.label })));
+    s.value = t.categoryId || '';
+    return el('div', { class: 'cat-pick' }, catDot(t.categoryId), s);
   }
   function deleteTx(id) {
     const t = state.transactions.find((x) => x.id === id); if (!t) return;
@@ -684,14 +704,14 @@
         el('thead', null, el('tr', null, el('th', { text: 'Date' }), el('th', { text: 'Description' }), el('th', { text: 'Category' }), el('th', { class: 'amt', text: 'Amount' }))),
         el('tbody', null, rows.slice(0, TABLE_ROWS).map((t) => el('tr', { class: 'click', tabindex: '0', onclick: () => txForm(t), onkeydown: (e) => { if (e.key === 'Enter') txForm(t); } },
           el('td', { class: 'num', text: fmtDate(t.date, true) }), el('td', null, t.description, t.billId ? el('span', { class: 'pill auto', style: 'margin-left:8px', text: 'Bill' }) : null, t.loan ? el('span', { class: 'pill auto', style: 'margin-left:8px', text: money(t.loan.principal, 'whole') + ' principal' }) : null),
-          el('td', null, catLabel(t.categoryId)), el('td', { class: 'amt ' + (t.amount >= 0 ? 'pos' : ''), text: signed(t.amount) }))))));
+          el('td', null, t.loan ? catLabel(t.categoryId) : txCatSelect(t)), el('td', { class: 'amt ' + (t.amount >= 0 ? 'pos' : ''), text: signed(t.amount) }))))));
       if (rows.length > TABLE_ROWS) host.append(el('p', { class: 'muted small', style: 'padding:10px', text: 'Showing the latest ' + TABLE_ROWS + '. Narrow the filters to see older ones.' }));
     }
     updateTable();
     return el('div', { class: 'stack' }, el('section', { class: 'card' },
       el('div', { class: 'filters' }, monthSel, catSel, search, btn('Clear filters', () => { ui.txMonth = 'all'; ui.txCat = 'all'; ui.txSearch = ''; render(); }, 'ghost small'), btn('Import CSV…', () => goto('import'), 'small primary')),
       sumLine, host,
-      el('div', { class: 'card-foot' }, el('span', { text: 'Tip: click a row to edit or delete it.' }), el('span', { class: 'top-actions' }, btn('Copy as CSV', copyCSV, 'small'), btn('Download CSV', () => saveFile('budget-transactions-' + today() + '.csv', L.toCSV(state)), 'small')))), rulesCard(true));
+      el('div', { class: 'card-foot' }, el('span', { text: 'Tip: change a category right in the list (other transactions from the same shop follow), or click a row to edit or delete it.' }), el('span', { class: 'top-actions' }, btn('Copy as CSV', copyCSV, 'small'), btn('Download CSV', () => saveFile('budget-transactions-' + today() + '.csv', L.toCSV(state)), 'small')))), rulesCard(true));
   }
 
   function pageBills() {
@@ -1007,8 +1027,10 @@
     row.categoryId = catId || null; row.manual = true; row.source = catId ? 'manual' : 'none'; row.why = catId ? 'You chose this' : 'You cleared the category';
     imp.sticky.add(row.key);
     let others = 0;
-    if (row.merchant) for (const p of imp.prep) {
-      if (p === row || p.manual || p.merchant !== row.merchant || p.duplicate) continue;
+    const word = L.rulePatternFor(row.description); const wide = word.length >= 4;
+    if (row.merchant || wide) for (const p of imp.prep) {
+      if (p === row || p.manual || p.duplicate) continue;
+      if (p.merchant !== row.merchant && !(wide && L.rulePatternFor(p.description) === word)) continue;
       if (catId && p.categoryId !== catId) { p.categoryId = catId; p.source = 'group'; p.why = 'Same shop as a row you changed'; p.groupOf = row.key; others++; imp.sticky.add(p.key); }
       else if (!catId && p.groupOf === row.key) { restore(p); others++; }
     }

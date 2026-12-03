@@ -217,3 +217,29 @@ test('older saved data gains a Transfers category', () => {
   assert.ok(old.categories.some((c) => c.kind === 'transfer'));
   assert.deepEqual(old.dismissed, { recurring: [] });
 });
+
+test('transfers to your own name are spotted, payments to other people are not', () => {
+  const st = L.emptyState(); st.transactions = [];
+  const items = [
+    { line: 1, date: '2026-12-02', description: 'Transfer to Timothy Carson NetBank Initial Transfer', amount: -10 },
+    { line: 2, date: '2026-11-20', description: 'Transfer to Timothy Carson CommBank app', amount: -500 },
+    { line: 3, date: '2026-11-21', description: 'Transfer from Timothy Carson NetBank', amount: 200 },
+    { line: 4, date: '2026-11-22', description: 'Transfer to J Smith CommBank app Rent', amount: -300 },
+    { line: 5, date: '2026-12-01', description: 'Performance Automobiles', amount: -1108.66 },
+  ];
+  const rows = L.prepareImport(st, items);
+  assert.deepEqual(rows.map((r) => r.categoryId), ['transfer', 'transfer', 'transfer', null, 'transport']);
+});
+
+test('a name you already filed under Transfers counts as yours on the next import', () => {
+  const st = L.emptyState();
+  st.transactions = [{ id: 't1', date: '2026-10-01', description: 'Transfer to Jane Citizen', amount: -50, categoryId: 'transfer' }];
+  const rows = L.prepareImport(st, [{ line: 1, date: '2026-12-01', description: 'Transfer to Jane Citizen CommBank app', amount: -80 }]);
+  assert.equal(rows[0].categoryId, 'transfer');
+});
+
+test('words match from the start of a word, not the middle', () => {
+  const st = L.exampleState('2026-12-03');
+  const r = L.prepareImport(st, [{ line: 1, date: '2026-12-01', description: 'Performance Automobiles', amount: -1108.66 }]);
+  assert.equal(r[0].categoryId, 'transport');
+});

@@ -460,17 +460,17 @@ const BudgetLogic = (() => {
     const broad = ['uber', 'apple', 'google', 'amazon', 'paypal', 'square', 'the', 'microsoft', 'ebay'];
     return (w[0].length >= 4 && !broad.includes(w[0])) || w.length === 1 ? w[0] : w.slice(0, 2).join(' ');
   }
-  const wordHas = (text, pat) => { if (!pat) return false; const t = ' ' + String(text).toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ') + ' '; return t.includes(' ' + pat.toLowerCase().trim() + ' ') || (pat.length >= 5 && t.includes(pat.toLowerCase().trim())); };
+  const wordHas = (text, pat) => { if (!pat) return false; const t = ' ' + String(text).toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ') + ' '; return t.includes(' ' + pat.toLowerCase().trim() + ' ') || (pat.length >= 5 && t.includes(' ' + pat.toLowerCase().trim())); };
   // Common Australian merchants → the app's default categories. Only used when that category still exists.
   const MERCHANT_WORDS = [
     ['loan', ['home loan', 'mortgage', 'loan repayment']],
-    ['groceries', ['woolworths', 'woolies', 'coles', 'aldi', 'iga', 'foodworks', 'harris farm', 'costco', 'drakes', 'spudshed', 'supa iga', 'friendly grocer']],
-    ['eating', ['uber eats', 'menulog', 'doordash', 'mcdonalds', 'mcdonald', 'kfc', 'hungry jacks', 'dominos', 'domino', 'guzman', 'subway', 'grill d', 'red rooster', 'nandos', 'oporto', 'zambrero', 'sushi', 'pizza', 'cafe', 'coffee', 'restaurant', 'bakery', 'starbucks', 'boost juice', 'gyg']],
-    ['transport', ['ampol', 'caltex', 'shell', 'bp', 'united petroleum', 'liberty', 'puma energy', 'metro petroleum', 'opal', 'myki', 'go card', 'translink', 'linkt', 'transurban', 'etoll', 'citylink', 'uber trip', 'didi', 'ola', '13cabs', 'parking', 'secure parking', 'wilson parking', 'qantas', 'virgin australia', 'jetstar', 'service nsw', 'vicroads', 'rego']],
-    ['utilities', ['agl', 'origin', 'energyaustralia', 'red energy', 'alinta', 'simply energy', 'powershop', 'telstra', 'optus', 'vodafone', 'tpg', 'iinet', 'aussie broadband', 'superloop', 'belong', 'amaysim', 'boost mobile', 'sydney water', 'yarra valley water', 'sa water', 'urban utilities', 'council', 'water']],
-    ['subs', ['netflix', 'spotify', 'disney plus', 'disney', 'stan', 'binge', 'kayo', 'foxtel', 'paramount', 'apple com bill', 'apple com', 'itunes', 'google', 'youtube', 'amazon prime', 'prime video', 'microsoft', 'adobe', 'audible', 'patreon', 'chatgpt', 'openai', 'claude ai', 'anthropic', 'dropbox', 'icloud']],
+    ['groceries', ['woolworths', 'woolies', 'coles', 'aldi', 'iga', 'foodworks', 'harris farm', 'costco', 'drakes', 'spudshed', 'supa iga', 'friendly grocer', 'foodland', 'ritchies', 'romeos', 'butcher', 'fruit market', 'farmers market', 'grocer', 'supermarket']],
+    ['eating', ['uber eats', 'menulog', 'doordash', 'mcdonalds', 'mcdonald', 'kfc', 'hungry jacks', 'dominos', 'domino', 'guzman', 'subway', 'grill d', 'red rooster', 'nandos', 'oporto', 'zambrero', 'sushi', 'pizza', 'cafe', 'coffee', 'restaurant', 'bakery', 'starbucks', 'boost juice', 'gyg', 'grill', 'bistro', 'kebab', 'burger', 'noodle', 'thai', 'tavern', 'hotel', 'pub', 'brewery', 'roll', 'chicken', 'donut', 'doughnut', 'gelato', 'espresso', 'eatery', 'dining', 'takeaway', 'carls jr', 'taco bell', 'pie face', 'muffin break', 'gloria jeans', 'mad mex', 'schnitz']],
+    ['transport', ['ampol', 'caltex', 'shell', 'bp', 'united petroleum', 'liberty', 'puma energy', 'metro petroleum', 'opal', 'myki', 'go card', 'translink', 'linkt', 'transurban', 'etoll', 'citylink', 'uber trip', 'didi', 'ola', '13cabs', 'parking', 'secure parking', 'wilson parking', 'qantas', 'virgin australia', 'jetstar', 'service nsw', 'vicroads', 'rego', '7 eleven', '7-eleven', 'eg fuel', 'astron', 'automobiles', 'automotive', 'mechanic', 'motors', 'tyres', 'tyre', 'car wash', 'carwash', 'repco', 'supercheap', 'autobarn', 'ultra tune', 'midas', 'bob jane', 'beaurepaires', 'mycar', 'smash repair', 'transport for nsw', 'department of transport', 'tolls', 'e toll']],
+    ['utilities', ['agl', 'origin', 'energyaustralia', 'red energy', 'alinta', 'simply energy', 'powershop', 'telstra', 'optus', 'vodafone', 'tpg', 'iinet', 'aussie broadband', 'superloop', 'belong', 'amaysim', 'boost mobile', 'dodo', 'lumo', 'momentum energy', 'globird', 'ovo energy', 'tango energy', 'kogan mobile', 'felix mobile', 'circles life', 'exetel', 'leaptel', 'launtel', 'synergy', 'ergon', 'energex', 'jemena', 'actewagl', 'aurora energy', 'sydney water', 'yarra valley water', 'sa water', 'urban utilities', 'council', 'water']],
+    ['subs', ['netflix', 'spotify', 'disney plus', 'disney', 'stan', 'binge', 'kayo', 'foxtel', 'paramount', 'apple com bill', 'apple com', 'itunes', 'google', 'youtube', 'amazon prime', 'prime video', 'microsoft', 'adobe', 'audible', 'patreon', 'chatgpt', 'openai', 'claude ai', 'anthropic', 'dropbox', 'icloud', 'crunchyroll', 'hbo', 'nintendo', 'playstation', 'xbox', 'canva', 'linkedin', 'duolingo']],
     ['insurance', ['nrma', 'aami', 'budget direct', 'allianz', 'medibank', 'bupa', 'hcf', 'nib', 'ahm', 'racv', 'racq', 'rac', 'suncorp', 'youi', 'gio', 'qbe', 'real insurance', 'tal', 'insurance']],
-    ['health', ['chemist warehouse', 'priceline', 'terry white', 'pharmacy', 'chemist', 'medical', 'medicare', 'dental', 'dentist', 'physio', 'pathology', 'hospital', 'optometrist', 'specsavers', 'anytime fitness', 'fitness first', 'gym', 'snap fitness', 'jetts']],
+    ['health', ['chemist warehouse', 'priceline', 'terry white', 'pharmacy', 'chemist', 'medical', 'medicare', 'dental', 'dentist', 'physio', 'pathology', 'hospital', 'optometrist', 'specsavers', 'anytime fitness', 'fitness first', 'gym', 'snap fitness', 'jetts', 'clinic', 'doctor', 'medical centre', 'radiology', 'chiro', 'podiatr', 'psycholog', 'blooms the chemist', 'amcal', 'discount drug', 'healthengine', 'hotdoc']],
     ['income', ['salary', 'payroll', 'wages', 'pay ', 'ato refund', 'tax refund', 'centrelink', 'dividend', 'interest credit', 'interest paid']],
   ];
   function categoriseContext(state) {
@@ -505,12 +505,30 @@ const BudgetLogic = (() => {
   function countable(state) { const ids = transferIds(state); return ids.size ? state.transactions.filter((t) => !ids.has(t.categoryId)) : state.transactions; }
   // Clear signs of moving money between your own accounts or paying off your own card.
   const TRANSFER_STRONG = ['own account', 'to savings', 'from savings', 'savings transfer', 'to offset', 'from offset', 'credit card payment', 'card repayment',
-    'payment received thank you', 'payment thank you', 'thank you payment', 'payment received', 'cc payment', 'linked account'];
+    'payment received thank you', 'payment thank you', 'thank you payment', 'payment received', 'cc payment', 'linked account', 'initial transfer', 'sweep', 'round up', 'roundup', 'bonus saver'];
   // "Transfer to …" alone is often paying someone else, so it only counts with an account sign or a matching amount on the other side.
   const TRANSFER_WEAK = ['transfer to', 'transfer from', 'tfr to', 'tfr from', 'internet transfer', 'online transfer', 'netbank transfer', 'mobile transfer', 'osko to', 'osko from'];
   const accountSign = (desc) => /\bx{2,}\d{3,}\b|\bsavings\b|\boffset\b|\baccount\b|\bacc\b|\bbsb\b/i.test(String(desc));
   const looksLikeTransfer = (desc) => TRANSFER_STRONG.some((w) => wordHas(desc, w)) || (TRANSFER_WEAK.some((w) => wordHas(desc, w)) && accountSign(desc));
   const mentionsTransfer = (desc) => looksLikeTransfer(desc) || TRANSFER_WEAK.some((w) => wordHas(desc, w));
+  // The person named in "Transfer to Jane Citizen …" / "Osko from Jane Citizen": first two words after the phrase.
+  const NOT_NAMES = new Set(['other', 'another', 'bank', 'account', 'acc', 'savings', 'offset', 'netbank', 'commbank', 'app', 'mobile', 'internet', 'online', 'the', 'my', 'a', 'card', 'loan', 'credit', 'everyday', 'xx', 'ref']);
+  function transferName(desc) {
+    const m = /\b(?:transfer|tfr|osko|payid|pay id|fast transfer)\s+(to|from)\s+([a-z][a-z'-]*)(?:\s+([a-z][a-z'-]*))?/i.exec(String(desc || ''));
+    if (!m) return null;
+    const a = m[2].toLowerCase(), b = (m[3] || '').toLowerCase();
+    if (NOT_NAMES.has(a) || a.length < 2) return null;
+    return { dir: m[1].toLowerCase(), name: b && !NOT_NAMES.has(b) ? a + ' ' + b : a };
+  }
+  // Names that are probably yours: money goes both to and from them, or you've already put their transfers in a transfer category.
+  function ownNames(state, descs) {
+    const to = new Set(), from = new Set(), own = new Set();
+    const tIds = transferIds(state);
+    for (const t of state.transactions) { const n = transferName(t.description); if (!n) continue; (n.dir === 'to' ? to : from).add(n.name); if (tIds.has(t.categoryId)) own.add(n.name); }
+    for (const d of descs) { const n = transferName(d); if (n) (n.dir === 'to' ? to : from).add(n.name); }
+    for (const n of to) if (from.has(n) && n.includes(' ')) own.add(n);
+    return own;
+  }
   const TRANSFER_DAYS = 3;   // a matching opposite amount within this many days counts as the other side of a transfer
 
   // ---- Matching imported rows to bills and loan repayments ----
@@ -542,12 +560,17 @@ const BudgetLogic = (() => {
   function prepareImport(state, items) {
     const ctx = categoriseContext(state);
     const tIds = transferIds(state); const transferCat = [...tIds][0] || null;
+    const mine = transferCat ? ownNames(state, items.map((it) => it.description)) : new Set();
     const existing = new Set(state.transactions.map((t) => t.date + '|' + round2(t.amount).toFixed(2) + '|' + merchantKey(t.description)));
     const rows = items.map((it, i) => {
       const c = categorise(state, ctx, it.description, it.amount);
       const dup = existing.has(it.date + '|' + it.amount.toFixed(2) + '|' + merchantKey(it.description));
       const row = Object.assign({ key: 'r' + i, merchant: merchantKey(it.description), include: !dup, duplicate: dup, manual: false }, it, c);
       if (transferCat && c.source !== 'rule' && looksLikeTransfer(it.description)) Object.assign(row, { categoryId: transferCat, source: 'transfer', why: 'Looks like a transfer between your accounts' });
+      else if (transferCat && c.source !== 'rule' && c.source !== 'history') {
+        const n = transferName(it.description);
+        if (n && mine.has(n.name)) Object.assign(row, { categoryId: transferCat, source: 'transfer', why: 'Moved ' + n.dir + ' your own account (' + n.name.replace(/\b[a-z]/g, (c) => c.toUpperCase()) + ')' });
+      }
       return row;
     });
     if (transferCat) {

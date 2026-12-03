@@ -8,6 +8,20 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-03
+
+### Added
+- Transactions: each row has a category list, so you can recategorise after an import. Other transactions from the same shop that were in the same category move too, and the toast has Undo.
+- Editing a transaction offers to change the same shop's other transactions as well.
+- Import: transfers to and from your own name ("Transfer to Jane Citizen …") are put in Transfers when money goes both ways with that name, or you've filed that name under Transfers before. Payments to other people still need a category.
+- Import: more Australian shops and phrases are recognised (car servicing and tyres, fuel, takeaway and pubs, more energy and phone companies, health clinics, "Initial transfer", round-ups and sweeps).
+
+### Changed
+- Import: changing a row's category now also changes rows from other branches of the same shop (e.g. every "Bunnings" row), not only identical descriptions.
+
+### Fixed
+- Category words no longer match inside other words ("Automobiles" was matched to a bill called "Mobile phones").
+
 ## [0.8.2] - 2026-12-03
 
 ### Added
@@ -107,6 +121,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.8.3]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.8.3
 [0.8.2]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.8.2
 [0.8.1]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/carson0va4/BudgetBoard/compare/v0.7.2...v0.8.0
