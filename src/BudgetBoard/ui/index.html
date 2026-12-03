@@ -288,6 +288,9 @@ dialog::backdrop { background: rgb(8 14 13 / .45); }
 .form-error { color: var(--bad); font-size: 13.5px; min-height: 0; }
 .form-error:empty { display: none; }
 .form-actions { display: flex; gap: 8px; align-items: center; }
+.discard-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line)); background: color-mix(in srgb, var(--bad) 8%, var(--surface)); font-size: 14px; }
+.discard-bar[hidden] { display: none; }
+.discard-actions { display: flex; gap: 8px; margin-left: auto; }
 .spacer { flex: 1; }
 
 /* Toast */
@@ -1231,7 +1234,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
 (() => {
   'use strict';
   const L = BudgetLogic;
-  const APP_VERSION = '0.8.0';  // filled in from Directory.Build.props by ui/build.py
+  const APP_VERSION = '0.8.1';  // filled in from Directory.Build.props by ui/build.py
 
   // ---- Tweakable constants ----
   const TEAL = '#0e7f81';               // default accent (custom accent overrides it)
@@ -1512,6 +1515,11 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     };
     for (const f of cfg.fields) form.append(Array.isArray(f) ? el('div', { class: 'field-pair' }, f.map(build)) : build(f));
     const err = el('p', { class: 'form-error', role: 'alert' }); form.append(err);
+    // Closing by clicking outside or pressing Esc never throws away what you've typed: it asks first.
+    const keepBtn = el('button', { type: 'button', class: 'btn small', text: 'Keep editing', onclick: () => { discard.hidden = true; const f = form.querySelector('input:not([type=checkbox]),select'); if (f) f.focus(); } });
+    const discard = el('div', { class: 'discard-bar', role: 'alertdialog', 'aria-label': 'Discard changes?', hidden: true },
+      el('span', { text: 'Discard what you’ve entered?' }), el('span', { class: 'discard-actions' }, el('button', { type: 'button', class: 'btn small danger armed', text: 'Discard', onclick: () => dlg.close() }), keepBtn));
+    form.append(discard);
     const actions = el('div', { class: 'form-actions' });
     if (cfg.danger) actions.append(el('button', { type: 'button', class: 'btn ghost danger', text: cfg.danger.label, onclick: () => { dlg.close(); cfg.danger.onClick(); } }));
     actions.append(el('span', { class: 'spacer' }), el('button', { type: 'button', class: 'btn ghost', text: 'Cancel', onclick: () => dlg.close() }), el('button', { type: 'submit', class: 'btn primary', text: cfg.submit || 'Save' }));
@@ -1525,6 +1533,9 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     });
     dlg.append(form);
     if (cfg.onBuild) cfg.onBuild(inputs);
+    const snapshot = () => JSON.stringify(flat.map((f) => (f.type === 'checkbox' ? inputs[f.id].checked : inputs[f.id].value)));
+    const start = snapshot();
+    dlg._requestClose = () => { if (snapshot() === start) { dlg.close(); return; } discard.hidden = false; keepBtn.focus(); };
     dlg.showModal();
     const first = form.querySelector('input:not([type=checkbox]),select'); if (first) first.focus();
   }
@@ -2696,7 +2707,12 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     drawPending(); setChip(); sendAppearance();
   }
   window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
-  $('dlg').addEventListener('click', (e) => { if (e.target === $('dlg')) $('dlg').close(); });
+  // Clicking the dark area outside a popup closes it, but only when the click starts and ends there,
+  // so a text selection dragged out of a box doesn't count. Esc does the same; both ask before discarding typing.
+  let downOnBackdrop = false;
+  $('dlg').addEventListener('pointerdown', (e) => { downOnBackdrop = e.target === $('dlg'); });
+  $('dlg').addEventListener('click', (e) => { if (e.target === $('dlg') && downOnBackdrop && $('dlg')._requestClose) $('dlg')._requestClose(); downOnBackdrop = false; });
+  $('dlg').addEventListener('cancel', (e) => { e.preventDefault(); if ($('dlg')._requestClose) $('dlg')._requestClose(); else $('dlg').close(); });
 
   // ---- Start ----
   $('sideVersion').textContent = 'Version ' + APP_VERSION;

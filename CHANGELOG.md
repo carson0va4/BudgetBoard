@@ -8,6 +8,11 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-03
+### Fixed
+- Popups (like Set up your home loan) no longer close when you select text in a box and let go of the mouse outside the popup. Clicking the dark area outside only closes a popup when the click starts and ends there.
+- Clicking outside a popup or pressing Esc no longer throws away what you've typed: you're asked "Discard what you've entered?" first. Cancel still closes straight away.
+
 ## [0.8.0] - 2026-12-02
 ### Added
 - **Imports mark bills paid.** An imported payment that matches a bill (same shop or category, a similar amount, near the due date) can mark the bill paid and move it to its next due date. Home loan repayments are recognised the same way, split into interest and principal, and the balance goes down. Each match has a tick box so you can turn it off.
@@ -90,7 +95,8 @@ The first version built and released from this repository, and the first build o
 - A chart builder (bar, line, stacked, doughnut) with a table view for every chart.
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
-[Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/carson0va4/BudgetBoard/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/carson0va4/BudgetBoard/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/carson0va4/BudgetBoard/compare/v0.7.0...v0.7.1

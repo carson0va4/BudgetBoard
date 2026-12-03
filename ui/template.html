@@ -288,6 +288,9 @@ dialog::backdrop { background: rgb(8 14 13 / .45); }
 .form-error { color: var(--bad); font-size: 13.5px; min-height: 0; }
 .form-error:empty { display: none; }
 .form-actions { display: flex; gap: 8px; align-items: center; }
+.discard-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line)); background: color-mix(in srgb, var(--bad) 8%, var(--surface)); font-size: 14px; }
+.discard-bar[hidden] { display: none; }
+.discard-actions { display: flex; gap: 8px; margin-left: auto; }
 .spacer { flex: 1; }
 
 /* Toast */
