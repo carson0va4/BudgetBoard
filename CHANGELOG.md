@@ -8,6 +8,17 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-03
+
+### Added
+- Home loan: an **Edit loan** button at the top of the page, and the balance, interest rate, repayment and offset figures can be clicked to change them. The loan widget on the Overview has an Edit button too.
+- Import: **+ New category…** in each row's category list creates a category and puts the row in it.
+- Import: an **Undo change** link on rows you've changed puts back what the import first suggested.
+
+### Fixed
+- Import: a row you change no longer vanishes from the "Needs a category" view, so you can change it again.
+- Import: setting a row back to Uncategorised now also puts back the other rows from the same shop that followed it.
+
 ## [0.8.1] - 2026-12-03
 ### Fixed
 - Popups (like Set up your home loan) no longer close when you select text in a box and let go of the mouse outside the popup. Clicking the dark area outside only closes a popup when the click starts and ends there.
@@ -96,6 +107,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.8.2]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.8.2
 [0.8.1]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/carson0va4/BudgetBoard/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/carson0va4/BudgetBoard/compare/v0.7.1...v0.7.2

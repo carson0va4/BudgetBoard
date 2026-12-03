@@ -102,6 +102,10 @@ input[type="range"] { accent-color: var(--accent); padding: 0; border: 0; backgr
 .tile { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; display: grid; gap: 4px; text-align: left; font: inherit; color: inherit; }
 button.tile { cursor: pointer; }
 button.tile:hover { border-color: var(--ink-4); }
+.tile-edit .label { display: flex; justify-content: space-between; gap: 8px; }
+.edit-hint { font-size: 12px; color: var(--accent); opacity: 0; transition: opacity .12s; }
+.tile-edit:hover .edit-hint, .tile-edit:focus-visible .edit-hint { opacity: 1; }
+@media (hover: none) { .edit-hint { opacity: 1; } }
 .tile .label { font-size: 13px; color: var(--ink-3); }
 .tile .value { font-family: var(--font-display); font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
 .tile .note { font-size: 12.5px; color: var(--ink-3); }
@@ -1234,7 +1238,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
 (() => {
   'use strict';
   const L = BudgetLogic;
-  const APP_VERSION = '0.8.1';  // filled in from Directory.Build.props by ui/build.py
+  const APP_VERSION = '0.8.2';  // filled in from Directory.Build.props by ui/build.py
 
   // ---- Tweakable constants ----
   const TEAL = '#0e7f81';               // default accent (custom accent overrides it)
@@ -1537,7 +1541,8 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     const start = snapshot();
     dlg._requestClose = () => { if (snapshot() === start) { dlg.close(); return; } discard.hidden = false; keepBtn.focus(); };
     dlg.showModal();
-    const first = form.querySelector('input:not([type=checkbox]),select'); if (first) first.focus();
+    const first = (cfg.focus && inputs[cfg.focus]) || form.querySelector('input:not([type=checkbox]),select');
+    if (first) { first.focus(); if (cfg.focus && typeof first.select === 'function' && first.type !== 'date') first.select(); }
   }
   const catOptions = (kinds, allowNone) => (allowNone ? [{ value: '', label: 'Uncategorised' }] : []).concat(state.categories.filter((c) => kinds.includes(c.kind)).map((c) => ({ value: c.id, label: c.name })));
   const freqOptions = (list) => (list || Object.keys(L.FREQS)).map((k) => ({ value: k, label: L.FREQS[k].label }));
@@ -1615,9 +1620,10 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     }, 'Paid ' + b.name + ' (' + money(b.amount) + ')' + (next ? '. Next due ' + fmtDate(next) : ''));
   }
 
-  function loanForm() {
+  function loanForm(focus) {
     const l = state.loan; const fresh = !l.enabled;
     openForm({
+      focus: typeof focus === 'string' ? focus : null,
       title: fresh ? 'Set up your home loan' : 'Edit home loan',
       intro: 'Use the figures from your latest statement. Interest is estimated each repayment period on the balance minus your offset.',
       fields: [
@@ -1654,13 +1660,14 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     }, 'Repayment of ' + money(amt) + ' recorded: ' + money(p.principal) + ' off the balance, ' + money(p.interest) + ' interest');
   }
 
-  function categoryForm(c) {
+  function categoryForm(c, opts) {
+    const o = opts || {};
     openForm({
       title: c ? 'Edit category' : 'Add a category',
       intro: c && c.kind === 'loan' ? 'This category holds your home loan repayments.' : c && c.kind === 'transfer' ? 'Money moved between your own accounts, like paying off your credit card or saving. It’s left out of money in, money out, budgets and charts.' : (!c && L.nextSlot(state.categories) === 0 ? 'All 8 chart colours are taken, so this category shows as “Other” in charts.' : null),
       fields: [
         { id: 'name', label: 'Name', value: c ? c.name : '' },
-        [{ id: 'kind', label: 'Used for', type: 'select', value: c ? c.kind : 'spend', options: c && c.kind === 'loan' ? [{ value: 'loan', label: 'Home loan' }] : c && c.kind === 'transfer' ? [{ value: 'transfer', label: 'Transfers between my accounts' }] : [{ value: 'spend', label: 'Spending' }, { value: 'income', label: 'Income' }, { value: 'transfer', label: 'Transfers between my accounts' }] },
+        [{ id: 'kind', label: 'Used for', type: 'select', value: c ? c.kind : (o.kind || 'spend'), options: c && c.kind === 'loan' ? [{ value: 'loan', label: 'Home loan' }] : c && c.kind === 'transfer' ? [{ value: 'transfer', label: 'Transfers between my accounts' }] : [{ value: 'spend', label: 'Spending' }, { value: 'income', label: 'Income' }, { value: 'transfer', label: 'Transfers between my accounts' }] },
           { id: 'limit', label: 'Monthly budget', type: 'number', step: '1', min: '0', value: c ? c.limit || '' : '', hint: 'Blank means no limit.' }],
       ],
       danger: c && c.kind !== 'loan' && !(c.kind === 'transfer' && state.categories.filter((x) => x.kind === 'transfer').length < 2) ? { label: 'Delete', onClick: () => commit((s) => { s.categories = s.categories.filter((x) => x.id !== c.id); for (const t of s.transactions) if (t.categoryId === c.id) t.categoryId = null; for (const b of s.bills) if (b.categoryId === c.id) b.categoryId = null; s.rules = (s.rules || []).filter((x) => x.categoryId !== c.id); }, 'Deleted ' + c.name + '. Its transactions are now uncategorised.') } : null,
@@ -1669,7 +1676,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
         if (state.categories.some((x) => x.name.toLowerCase() === v.name.toLowerCase() && (!c || x.id !== c.id))) return 'There’s already a category with that name.';
         const limit = Number.isFinite(v.limit) && v.limit > 0 ? L.round2(v.limit) : 0;
         if (c) commit((s) => Object.assign(s.categories.find((x) => x.id === c.id), { name: v.name.slice(0, 40), kind: c.kind === 'loan' || c.kind === 'transfer' ? c.kind : v.kind, limit: v.kind === 'spend' ? limit : 0 }), 'Category updated');
-        else commit((s) => s.categories.push({ id: uid(), name: v.name.slice(0, 40), kind: v.kind, limit: v.kind === 'spend' ? limit : 0, slot: v.kind === 'income' ? 0 : L.nextSlot(s.categories) }), 'Added ' + v.name);
+        else { const id = uid(); commit((s) => s.categories.push({ id, name: v.name.slice(0, 40), kind: v.kind, limit: v.kind === 'spend' ? limit : 0, slot: v.kind === 'income' || v.kind === 'transfer' ? 0 : L.nextSlot(s.categories) }), 'Added ' + v.name); if (o.onCreated) o.onCreated(id); }
       },
     });
   }
@@ -1838,7 +1845,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     const l = state.loan;
     if (!l.enabled) return card('Home loan', null, null, el('div', { class: 'empty' }, el('p', { text: 'Add your loan to track the balance, repayments and payoff date.' }), btn('Set up home loan', loanForm, 'primary')));
     const f = loanFacts(l); const paidPct = l.originalBalance > 0 ? Math.max(0, Math.min(1, 1 - l.balance / l.originalBalance)) : 0;
-    return card(l.name, l.rate + '% · ' + L.FREQS[l.frequency].label.toLowerCase() + ' repayments', btn('Record repayment', payLoan, 'small'),
+    return card(l.name, l.rate + '% · ' + L.FREQS[l.frequency].label.toLowerCase() + ' repayments', el('span', { class: 'top-actions' }, btn('Edit', () => loanForm(), 'small ghost'), btn('Record repayment', payLoan, 'small')),
       el('div', null, el('div', { class: 'big', text: money(l.balance, 'whole') }), el('div', { class: 'muted small', text: 'owing · ' + Math.round(paidPct * 100) + '% of ' + money(l.originalBalance, 'whole') + ' paid off' })),
       el('div', { class: 'meter', role: 'img', 'aria-label': Math.round(paidPct * 100) + '% paid off' }, el('i', { style: 'width:' + (paidPct * 100).toFixed(1) + '%' })),
       el('div', { class: 'kv' },
@@ -2003,6 +2010,11 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     svg.append(p); return svg;
   }
 
+  // A figure on the Home loan page that opens the loan form at that field.
+  function editTile(label, value, note, field) {
+    return el('button', { type: 'button', class: 'tile tile-edit', title: 'Change ' + label.toLowerCase(), onclick: () => loanForm(field) },
+      el('span', { class: 'label' }, label, el('span', { class: 'edit-hint', text: 'Edit' })), el('span', { class: 'value', text: value }), el('span', { class: 'note', text: note }));
+  }
   function pageLoan() {
     const l = state.loan;
     if (!l.enabled) return el('div', { class: 'stack' }, card('No home loan yet', null, null, el('div', { class: 'empty' }, el('p', { text: 'Add your loan to see its payoff date, how much interest is left, and what extra repayments would save.' }), btn('Set up home loan', loanForm, 'primary'))));
@@ -2043,12 +2055,12 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     return el('div', { class: 'stack' },
       houseHero(l),
       el('div', { class: 'tiles' },
-        el('div', { class: 'tile' }, el('span', { class: 'label', text: 'Balance owing' }), el('span', { class: 'value', text: money(l.balance, 'whole') }), el('span', { class: 'note', text: 'Started at ' + money(l.originalBalance, 'whole') })),
-        el('div', { class: 'tile' }, el('span', { class: 'label', text: 'Interest rate' }), el('span', { class: 'value', text: l.rate + '%' }), el('span', { class: 'note', text: money(L.periodInterest(l.balance, l.offset, l.rate, l.frequency)) + ' interest this period' })),
-        el('div', { class: 'tile' }, el('span', { class: 'label', text: L.FREQS[l.frequency].label + ' repayment' }), el('span', { class: 'value', text: money(l.repayment, 'whole') }), el('span', { class: 'note', text: 'Next on ' + fmtDate(l.nextDue) })),
-        el('div', { class: 'tile' }, el('span', { class: 'label', text: 'Offset account' }), el('span', { class: 'value', text: money(l.offset, 'whole') }), el('span', { class: 'note', text: 'Interest is charged on ' + money(Math.max(0, l.balance - l.offset), 'whole') }))),
+        editTile('Balance owing', money(l.balance, 'whole'), 'Started at ' + money(l.originalBalance, 'whole'), 'balance'),
+        editTile('Interest rate', l.rate + '%', money(L.periodInterest(l.balance, l.offset, l.rate, l.frequency)) + ' interest this period', 'rate'),
+        editTile(L.FREQS[l.frequency].label + ' repayment', money(l.repayment, 'whole'), 'Next on ' + fmtDate(l.nextDue), 'repayment'),
+        editTile('Offset account', money(l.offset, 'whole'), 'Interest is charged on ' + money(Math.max(0, l.balance - l.offset), 'whole'), 'offset')),
       el('div', { class: 'grid' },
-        card('What if you paid extra?', 'Drag to try an amount on top of each repayment. It’s saved when you let go.', el('span', { class: 'top-actions' }, btn('Edit loan', loanForm, 'small ghost'), btn('Record repayment', payLoan, 'small')),
+        card('What if you paid extra?', 'Drag to try an amount on top of each repayment. It’s saved when you let go.', el('span', { class: 'top-actions' }, btn('Edit loan', () => loanForm(), 'small'), btn('Record repayment', payLoan, 'small')),
           el('div', { class: 'slider-row' }, range, numIn),
           el('div', { class: 'kv' },
             el('div', null, el('span', { class: 'k', text: 'Paid off by' }), out.date), el('div', null, el('span', { class: 'k', text: 'Time left' }), out.left),
@@ -2203,7 +2215,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
       const guess = L.guessMapping(rows); const prof = L.findProfile(state, L.csvSignature(rows, guess));
       const usable = prof && prof.map.width === guess.width;
       imp = { fileName: file.name || 'bank.csv', rows, guess, map: usable ? Object.assign({}, prof.map) : guess, profile: usable ? prof : null,
-        layoutName: usable ? prof.name : layoutNameFrom(file.name), rememberLayout: true, filter: 'all', rules: new Map(), showAll: false };
+        layoutName: usable ? prof.name : layoutNameFrom(file.name), rememberLayout: true, filter: 'all', rules: new Map(), showAll: false, sticky: new Set() };
       rebuildImport(); goto('import');
     };
     r.onerror = () => toast('That file couldn’t be opened.');
@@ -2217,20 +2229,43 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     const keep = new Map((imp.prep || []).filter((p) => p.manual || p.source === 'group' || p.include === p.duplicate || p.payBill === false || p.payLoan === false).map((p) => [p.line, p]));
     const res = L.rowsToItems(imp.rows, imp.map); imp.items = res.items; imp.errors = res.errors;
     imp.prep = L.prepareImport(state, imp.items);
-    for (const p of imp.prep) { const k = keep.get(p.line); if (k && k.description === p.description) { if (k.manual || k.source === 'group') { p.categoryId = k.categoryId; p.source = k.source; p.why = k.why; p.manual = k.manual; } p.include = k.include; if (k.payBill === false && p.billId) p.payBill = false; if (k.payLoan === false && p.loanPayment) p.payLoan = false; } }
+    for (const p of imp.prep) p.orig = { categoryId: p.categoryId, source: p.source, why: p.why };
+    for (const p of imp.prep) { const k = keep.get(p.line); if (k && k.description === p.description) { if (k.manual || k.source === 'group') { p.categoryId = k.categoryId; p.source = k.source; p.why = k.why; p.manual = k.manual; p.groupOf = k.groupOf; } p.include = k.include; if (k.payBill === false && p.billId) p.payBill = false; if (k.payLoan === false && p.loanPayment) p.payLoan = false; } }
   }
   function importPick() {
     const input = el('input', { id: 'csvInput', type: 'file', accept: '.csv,.txt,.tsv,text/csv', style: 'display:none', onchange: (e) => { startImport(e.target.files && e.target.files[0]); e.target.value = ''; } });
     return { input, open: () => input.click() };
   }
+  const restore = (p) => { Object.assign(p, p.orig || { categoryId: null, source: 'none', why: 'Not sure' }); p.manual = false; delete p.groupOf; };
+  // Sets a row's category. Other rows from the same shop that you haven't changed yourself follow it,
+  // including back to Uncategorised. Changed rows stay in view until you switch filters.
   function setRowCategory(row, catId) {
-    row.categoryId = catId || null; row.manual = true; row.source = catId ? 'manual' : 'none'; row.why = catId ? 'You chose this' : 'Not sure';
+    row.categoryId = catId || null; row.manual = true; row.source = catId ? 'manual' : 'none'; row.why = catId ? 'You chose this' : 'You cleared the category';
+    imp.sticky.add(row.key);
     let others = 0;
-    if (catId && row.merchant) for (const p of imp.prep) if (p !== row && !p.manual && p.merchant === row.merchant && p.categoryId !== catId) { p.categoryId = catId; p.source = 'group'; p.why = 'Same shop as a row you changed'; others++; }
-    const pattern = L.rulePatternFor(row.description);
-    if (pattern && catId) { const ex = imp.rules.get(pattern); imp.rules.set(pattern, { pattern, edit: ex ? ex.edit : pattern, categoryId: catId, remember: ex ? ex.remember : true, example: row.description }); }
-    else if (pattern) imp.rules.delete(pattern);
+    if (row.merchant) for (const p of imp.prep) {
+      if (p === row || p.manual || p.merchant !== row.merchant || p.duplicate) continue;
+      if (catId && p.categoryId !== catId) { p.categoryId = catId; p.source = 'group'; p.why = 'Same shop as a row you changed'; p.groupOf = row.key; others++; imp.sticky.add(p.key); }
+      else if (!catId && p.groupOf === row.key) { restore(p); others++; }
+    }
+    syncRule(row);
     return others;
+  }
+  // Puts a row (and the same-shop rows that followed it) back to what the import first suggested.
+  function undoRow(row) {
+    restore(row);
+    for (const p of imp.prep) if (p.groupOf === row.key) restore(p);
+    syncRule(row);
+  }
+  function syncRule(row) {
+    const pattern = L.rulePatternFor(row.description); if (!pattern) return;
+    const chooser = imp.prep.filter((p) => p.manual && p.categoryId && L.rulePatternFor(p.description) === pattern).pop();
+    if (!chooser) { imp.rules.delete(pattern); return; }
+    const ex = imp.rules.get(pattern);
+    imp.rules.set(pattern, { pattern, edit: ex ? ex.edit : pattern, categoryId: chooser.categoryId, remember: ex ? ex.remember : true, example: chooser.description });
+  }
+  function newCategoryForRow(p) {
+    categoryForm(null, { kind: p.amount > 0 ? 'income' : 'spend', onCreated: (id) => { const n = setRowCategory(p, id); render(); if (n) toast('Also set ' + n + ' other “' + p.merchant + '” ' + (n === 1 ? 'row' : 'rows')); } });
   }
   function matchToggle(p, key, text) {
     const c = el('input', { type: 'checkbox', onchange: (e) => { p[key] = e.target.checked; render(); } }); c.checked = p[key] !== false;
@@ -2278,23 +2313,24 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
         el('ul', { class: 'small muted' }, imp.errors.slice(0, 50).map((e) => el('li', { text: 'Line ' + e.line + ': ' + e.reason })))) : null);
 
     // Review table
-    const visible = prep.filter((p) => imp.filter === 'all' ? true : imp.filter === 'needs' ? p.include && !p.categoryId : imp.filter === 'dups' ? p.duplicate : imp.filter === 'matched' ? isMatch(p) : p.manual || p.source === 'group');
+    const visible = prep.filter((p) => imp.filter === 'all' || imp.sticky.has(p.key) ? true : imp.filter === 'needs' ? p.include && !p.categoryId : imp.filter === 'dups' ? p.duplicate : imp.filter === 'matched' ? isMatch(p) : p.manual || p.source === 'group');
     const shown = imp.showAll ? visible : visible.slice(0, IMPORT_SHOW_ROWS);
-    const options = catOptions(['spend', 'income', 'loan', 'transfer'], true);
+    const options = catOptions(['spend', 'income', 'loan', 'transfer'], true).concat([{ value: '__new', label: '+ New category…' }]);
     const body = el('tbody', null, shown.map((p) => {
       const cb = el('input', { type: 'checkbox', 'aria-label': 'Import this row', onchange: (e) => { p.include = e.target.checked; render(); } }); cb.checked = p.include;
-      const s = el('select', { 'aria-label': 'Category for ' + p.description, onchange: (e) => { const n = setRowCategory(p, e.target.value); render(); if (n) toast('Also set ' + n + ' other “' + p.merchant + '” ' + (n === 1 ? 'row' : 'rows')); } }, options.map((o) => el('option', { value: o.value, text: o.label })));
+      const s = el('select', { 'aria-label': 'Category for ' + p.description, onchange: (e) => { if (e.target.value === '__new') { e.target.value = p.categoryId || ''; newCategoryForRow(p); return; } const n = setRowCategory(p, e.target.value); render(); if (n) toast('Also set ' + n + ' other “' + p.merchant + '” ' + (n === 1 ? 'row' : 'rows')); } }, options.map((o) => el('option', { value: o.value, text: o.label })));
       s.value = p.categoryId || '';
       const pillCls = p.source === 'none' ? 'over' : p.source === 'keyword' ? 'close' : p.source === 'manual' || p.source === 'group' ? 'auto' : 'ok';
       return el('tr', { class: (p.include ? '' : 'excluded ') + (p.duplicate ? 'dup' : '') },
         el('td', null, cb), el('td', { class: 'num', text: fmtDate(p.date, true) }),
         el('td', null, el('div', { text: p.description }), el('div', { class: 'muted small', text: p.duplicate ? 'Already in your transactions, so it’s left out' : String(p.why || '').replace(/\d{4}-\d{2}-\d{2}/g, (d) => fmtDate(d, true)) }),
+          p.manual ? el('button', { type: 'button', class: 'linkbtn small', text: 'Undo change', onclick: () => { undoRow(p); render(); } }) : null,
           p.billId && !p.duplicate ? matchToggle(p, 'payBill', 'Mark “' + p.billName + '” paid and move it to its next due date') : null,
           p.loanPayment && !p.duplicate ? matchToggle(p, 'payLoan', 'Record as a home loan repayment (lowers the balance)') : null),
         el('td', { class: 'amt ' + (p.amount >= 0 ? 'pos' : ''), text: signed(p.amount) }),
         el('td', null, el('div', { class: 'cat-pick' }, catDot(p.categoryId), s)), el('td', null, el('span', { class: 'pill ' + pillCls, text: SOURCE_LABEL[p.source] || '' })));
     }));
-    const review = card('Check the categories', 'Change any category and other rows from the same shop follow. Untick rows you don’t want.', seg([['all', 'All ' + prep.length], ['needs', 'Needs a category ' + needs], ['matched', 'Matched ' + prep.filter(isMatch).length], ['dups', 'Duplicates ' + dups], ['changed', 'Changed']], imp.filter, (v) => { imp.filter = v; imp.showAll = false; render(); }, 'Show'),
+    const review = card('Check the categories', 'Change any category and other rows from the same shop follow. Untick rows you don’t want.', seg([['all', 'All ' + prep.length], ['needs', 'Needs a category ' + needs], ['matched', 'Matched ' + prep.filter(isMatch).length], ['dups', 'Duplicates ' + dups], ['changed', 'Changed']], imp.filter, (v) => { imp.filter = v; imp.showAll = false; imp.sticky.clear(); render(); }, 'Show'),
       shown.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'import-table' }, el('thead', null, el('tr', null, el('th', { text: '' }), el('th', { text: 'Date' }), el('th', { text: 'Description' }), el('th', { class: 'amt', text: 'Amount' }), el('th', { text: 'Category' }), el('th', { text: 'How' }))), body))
         : el('div', { class: 'empty' }, el('p', { text: imp.items.length ? 'Nothing to show with this filter.' : 'No rows could be read. Check the columns above.' })),
       visible.length > shown.length ? el('div', { class: 'card-foot' }, el('span', { text: 'Showing ' + shown.length + ' of ' + visible.length + '.' }), btn('Show all', () => { imp.showAll = true; render(); }, 'small')) : null);
@@ -2677,7 +2713,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     switch (page) {
       case 'transactions': return [btn('Import CSV…', () => goto('import')), btn('+ Add transaction', () => txForm(), 'primary')];
       case 'bills': return [btn('+ Add bill', () => billForm(), 'primary')];
-      case 'loan': return [state.loan.enabled ? btn('Record repayment', payLoan, 'primary') : btn('Set up home loan', loanForm, 'primary')];
+      case 'loan': return state.loan.enabled ? [btn('Edit loan', () => loanForm()), btn('Record repayment', payLoan, 'primary')] : [btn('Set up home loan', () => loanForm(), 'primary')];
       case 'super': return [state.super && state.super.profile ? btn('+ Add balance', () => superStatementForm(), 'primary') : btn('Set up super', superProfileForm, 'primary')];
       case 'spending': return [btn('+ Add category', () => categoryForm(), 'primary')];
       case 'summary': return [btn('Print or save as PDF', () => { try { window.print(); } catch (e) { toast('Printing isn’t available here.'); } }, 'primary')];
