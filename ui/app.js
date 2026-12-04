@@ -1124,7 +1124,7 @@
       const guess = L.guessMapping(rows); const prof = L.findProfile(state, L.csvSignature(rows, guess));
       const usable = prof && prof.map.width === guess.width;
       imp = { fileName: file.name || 'bank.csv', rows, guess, map: usable ? Object.assign({}, prof.map) : guess, profile: usable ? prof : null,
-        layoutName: usable ? prof.name : layoutNameFrom(file.name), rememberLayout: true, filter: null, rules: new Map(), showAll: false, seq: 0 };
+        layoutName: usable ? prof.name : layoutNameFrom(file.name), rememberLayout: true, filter: null, cat: '', rules: new Map(), showAll: false, seq: 0 };
       rebuildImport(); goto('import');
     };
     r.onerror = () => toast('That file couldn’t be opened.');
@@ -1280,7 +1280,18 @@
         el('ul', { class: 'small muted' }, imp.errors.slice(0, 50).map((e) => el('li', { text: 'Line ' + e.line + ': ' + e.reason })))) : null);
 
     // Review table
-    const visible = imp.filter === 'needs' ? todo : imp.filter === 'suggested' ? suggested : imp.filter === 'dups' ? left.filter((p) => p.duplicate) : imp.filter === 'matched' ? left.filter((p) => !p.duplicate && isMatch(p)) : left;
+    const inTab = imp.filter === 'needs' ? todo : imp.filter === 'suggested' ? suggested : imp.filter === 'dups' ? left.filter((p) => p.duplicate) : imp.filter === 'matched' ? left.filter((p) => !p.duplicate && isMatch(p)) : left;
+    // Category dropdown: narrows whichever tab you're on to one category (or Uncategorised).
+    const catCount = new Map(); for (const p of (imp.filter === 'needs' ? left : inTab)) { const k = p.categoryId || 'none'; catCount.set(k, (catCount.get(k) || 0) + 1); }
+    const visible = imp.cat ? inTab.filter((p) => (p.categoryId || 'none') === imp.cat) : inTab;
+    const catFilter = el('select', { class: 'import-cat', 'aria-label': 'Show one category', onchange: (e) => {
+      imp.cat = e.target.value; imp.showAll = false;
+      if (imp.cat && imp.cat !== 'none' && imp.filter === 'needs') imp.filter = 'all';
+      render();
+    } }, [el('option', { value: '', text: 'All categories' + (imp.filter === 'needs' ? '' : ' (' + inTab.length + ')') })]
+      .concat(catCount.has('none') || imp.cat === 'none' ? [el('option', { value: 'none', text: 'Uncategorised (' + (catCount.get('none') || 0) + ')' })] : [])
+      .concat(state.categories.filter((c) => catCount.has(c.id) || imp.cat === c.id).sort((a, b) => (catCount.get(b.id) || 0) - (catCount.get(a.id) || 0)).map((c) => el('option', { value: c.id, text: c.name + ' (' + (catCount.get(c.id) || 0) + ')' }))));
+    catFilter.value = imp.cat;
     const shown = imp.showAll ? visible : visible.slice(0, IMPORT_SHOW_ROWS);
     const options = catOptions(['spend', 'income', 'loan', 'transfer'], true).concat([{ value: '__new', label: '+ New category…' }]);
     const body = el('tbody', null, shown.map((p) => {
@@ -1296,9 +1307,9 @@
         el('td', { class: 'amt ' + (p.amount >= 0 ? 'pos' : ''), text: signed(p.amount) }),
         el('td', null, el('div', { class: 'cat-pick' }, catDot(p.categoryId), s)), el('td', null, el('span', { class: 'pill ' + pillCls, text: SOURCE_LABEL[p.source] || '' })));
     }));
-    const review = card('Check the categories', 'Pick a category and that row, with the same shop’s other rows, moves down to Your choices. Untick rows you don’t want to import.', seg([['needs', 'Needs a category ' + todo.length], ['suggested', 'Suggested ' + suggested.length], ['matched', 'Matched ' + left.filter((p) => !p.duplicate && isMatch(p)).length], ['dups', 'Duplicates ' + dups], ['all', 'All ' + left.length]], imp.filter, (v) => { imp.filter = v; imp.showAll = false; render(); }, 'Show'),
+    const review = card('Check the categories', 'Pick a category and that row, with the same shop’s other rows, moves down to Your choices. Untick rows you don’t want to import.', el('div', { class: 'import-filters' }, seg([['needs', 'Needs a category ' + todo.length], ['suggested', 'Suggested ' + suggested.length], ['matched', 'Matched ' + left.filter((p) => !p.duplicate && isMatch(p)).length], ['dups', 'Duplicates ' + dups], ['all', 'All ' + left.length]], imp.filter, (v) => { imp.filter = v; imp.showAll = false; render(); }, 'Show'), catFilter),
       shown.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'import-table' }, el('thead', null, el('tr', null, el('th', { text: '' }), el('th', { text: 'Date' }), el('th', { text: 'Description' }), el('th', { class: 'amt', text: 'Amount' }), el('th', { text: 'Category' }), el('th', { text: 'How' }))), body))
-        : el('div', { class: 'empty' }, el('p', { text: !imp.items.length ? 'No rows could be read. Check the columns above.' : imp.filter === 'needs' ? 'Every row has a category. Check the Suggested ones, or import.' : 'Nothing to show with this filter.' })),
+        : el('div', { class: 'empty' }, el('p', { text: !imp.items.length ? 'No rows could be read. Check the columns above.' : imp.cat ? 'No rows in this category here. Pick another category or tab.' : imp.filter === 'needs' ? 'Every row has a category. Check the Suggested ones, or import.' : 'Nothing to show with this filter.' })),
       visible.length > shown.length ? el('div', { class: 'card-foot' }, el('span', { text: 'Showing ' + shown.length + ' of ' + visible.length + '.' }), btn('Show all', () => { imp.showAll = true; render(); }, 'small')) : null);
 
     const rulesBox = choicesCard(options);

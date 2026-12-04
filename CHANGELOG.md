@@ -8,6 +8,11 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-05
+
+### Added
+- Import: a category dropdown next to the Needs a category / Suggested / Matched / Duplicates / All tabs shows one category at a time, with row counts (for example, only the rows guessed as Eating out). Picking a category while on "Needs a category" switches to All.
+
 ## [0.10.0] - 2026-12-04
 
 ### Added
@@ -143,6 +148,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.11.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.11.0
 [0.10.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.10.0
 [0.9.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.9.0
 [0.8.4]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.8.4
