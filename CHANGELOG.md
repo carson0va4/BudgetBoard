@@ -8,6 +8,14 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-04
+
+### Added
+- **Switching banks:** start a checklist from the Bills page. It finds your regular money coming in (salary and the like), bills, subscriptions, direct debits and home loan repayments, and says how each one moves (card, direct debit, BPAY or transfer). It also lists the usual one-off jobs: the 13-month regular payments list, employer, ATO, Centrelink and Medicare, health fund, PayID, BPAY billers, scheduled transfers, cards in wallets and shops, your home loan, leaving a buffer, saving statements and closing the old account.
+- Payments tick themselves off when they turn up in a CSV from your new bank, and the checklist warns about any still coming out of the old account. You can tick, untick or mark items "Not needed", add your own, look for new payments, and remove the checklist when you're done. It gets its own menu item while it's in use.
+- Imported transactions now remember which bank file layout they came from. That's how the checklist tells your new bank from your old one.
+- Regular money coming in is now detected as well as regular payments out.
+
 ## [0.9.0] - 2026-12-03
 
 ### Added
@@ -135,6 +143,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.10.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.10.0
 [0.9.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.9.0
 [0.8.4]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.8.4
 [0.8.3]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.8.3

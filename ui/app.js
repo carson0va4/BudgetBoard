@@ -28,6 +28,7 @@
     bills: { title: 'Bills', sub: 'Regular payments and when they fall due. Mark one paid and it’s recorded as a transaction and rolled to its next date.' },
     loan: { title: 'Home loan', sub: 'Balance, repayments and how extra payments or your offset change the payoff date.' },
     super: { title: 'Super', sub: 'Where your super is heading at current Australian rates, what extra contributions would do, and your balance over time.' },
+    switch: { title: 'Switching banks', sub: 'Everything to move to your new account, built from your own payments. Import a CSV from your new bank and payments tick themselves off as they show up there.' },
     summary: { title: 'Monthly summary', sub: 'One month at a glance: what came in, what went out, what changed and which bills were paid. Print it or save it as a PDF.' },
     spending: { title: 'Spending & budgets', sub: 'Monthly limits per category, measured against what you’ve actually spent this month.' },
     preferences: { title: 'Preferences', sub: 'Appearance, currency and your data.' },
@@ -773,6 +774,7 @@
         el('div', { class: 'tile' }, el('span', { class: 'label', text: 'Overdue' }), el('span', { class: 'value ' + (u.some((x) => x.overdue) ? 'neg' : ''), text: String(u.filter((x) => x.overdue && x.first).length) }), el('span', { class: 'note', text: 'Mark them paid once they’re done' })),
         el('div', { class: 'tile' }, el('span', { class: 'label', text: 'On direct debit' }), el('span', { class: 'value', text: String(state.bills.filter((b) => b.autopay).length) }), el('span', { class: 'note', text: 'Still marked paid by you, so you can check them' }))),
       recurringCard(),
+      switchPromo(),
       card('All bills', 'Click a bill to edit it', btn('+ Add bill', () => billForm(), 'primary small'), table),
       el('div', { class: 'grid' }, card('Calendar, next 30 days', null, null, upcomingRows(0).node), chartCard({ id: 'fixed-bills', title: 'What your bills cost each month', source: 'billsByCategory', type: 'hbar', months: 0 }, { fixed: true })));
   }
@@ -911,6 +913,89 @@
         el('span', { class: 'top-actions row-btn' },
           btn('Not a bill', () => commit((s) => { s.dismissed = s.dismissed || { recurring: [] }; s.dismissed.recurring.push(r.key); }, r.name + ' won’t be suggested again'), 'small ghost'),
           btn('Add as bill', () => billForm(null, r), 'small primary'))))));
+  }
+
+  // ---- Switching banks ----
+  function switchPromo() {
+    if (!state.switch) return el('div', { class: 'promo' }, el('div', null, el('b', { text: 'Moving to a new bank? ' }), el('span', { class: 'muted', text: 'Get a checklist of every bill, subscription and payment to move, built from your transactions.' })), btn('Start a checklist', () => goto('switch'), 'small'));
+    const pr = L.switchProgress(state);
+    return el('div', { class: 'promo' }, el('div', null, el('b', { text: 'Switching banks: ' }), el('span', { class: 'muted', text: pr.totalDone + ' of ' + pr.total + ' done' + (pr.open ? ' · ' + pr.open + (pr.open === 1 ? ' payment' : ' payments') + ' still to move' : '') })), btn('Open checklist', () => goto('switch'), 'small'));
+  }
+  const setSwitch = (fn, msg) => commit((s) => { if (s.switch) fn(s.switch); }, msg);
+  function switchItemForm() {
+    openForm({ title: 'Add something to move', intro: 'For a payment the checklist didn’t find, like a yearly subscription or money from family.',
+      fields: [[{ id: 'name', label: 'What is it?', type: 'text', value: '' }],
+        [{ id: 'dir', label: 'Type', type: 'select', value: 'out', options: [{ value: 'out', label: 'Money out' }, { value: 'in', label: 'Money in' }] },
+          { id: 'amount', label: 'Amount (optional)', type: 'number', value: '' },
+          { id: 'frequency', label: 'How often', type: 'select', value: 'monthly', options: Object.keys(L.FREQS).filter((k) => k !== 'once').map((k) => ({ value: k, label: L.FREQS[k].label })) }]],
+      submit: 'Add',
+      onSubmit: (v) => {
+        if (!v.name) return 'Give it a name.';
+        const id = 'm-' + uid().replace(/[^a-z0-9]/g, '').slice(0, 20);
+        setSwitch((sw) => sw.items.push({ id, key: L.merchantKey(v.name), name: v.name.slice(0, 60), amount: Number.isFinite(v.amount) ? Math.abs(v.amount) : 0, frequency: v.frequency, dir: v.dir, manual: true,
+          hint: v.dir === 'in' ? { kind: 'in', text: 'Money in · give them your new BSB and account number' } : { kind: 'manual', text: 'Added by you' } }), 'Added ' + v.name);
+      } });
+  }
+  function pageSwitch() {
+    if (!state.switch) {
+      const oldName = el('input', { id: 'swOld', type: 'text', placeholder: 'e.g. CommBank', 'aria-label': 'Old bank' });
+      const newName = el('input', { id: 'swNew', type: 'text', placeholder: 'e.g. ING', 'aria-label': 'New bank' });
+      const started = el('input', { id: 'swStart', type: 'date', value: today(), 'aria-label': 'Date you started switching' });
+      const n = state.transactions.length;
+      return el('div', { class: 'stack' }, card('Start a bank-switch checklist', 'The app looks through your transactions for bills, subscriptions, direct debits and regular money coming in, and lists each one to move. It adds the usual one-off jobs too (pay details, ATO, PayID, BPAY…).', null,
+        el('div', { class: 'switch-setup' },
+          el('label', null, el('span', { class: 'small muted', text: 'Old bank' }), oldName),
+          el('label', null, el('span', { class: 'small muted', text: 'New bank' }), newName),
+          el('label', null, el('span', { class: 'small muted', text: 'Started switching on' }), started)),
+        el('p', { class: 'small muted', text: n < 30 ? 'Tip: import a few months of statements from your old bank first, so the checklist can find your regular payments.' : 'It will look through your ' + n + ' transactions. Payments count as moved once they turn up in a CSV from your new bank.' }),
+        el('div', { class: 'top-actions' }, btn('Build my checklist', () => commit((s) => { s.switch = L.startSwitch(s, { today: today(), started: started.value, oldName: oldName.value.trim(), newName: newName.value.trim() }); }, 'Checklist ready'), 'primary'))));
+    }
+    const sw = state.switch; const pr = L.switchProgress(state);
+    const profiles = state.importProfiles || []; const acctProf = profiles.find((p) => p.id === pr.acct);
+    const newLabel = sw.newName || 'your new bank', oldLabel = sw.oldName || 'the old account';
+    // Picking what the app would work out anyway clears your override, so later imports can still tick it.
+    const statusSeg = (row) => seg([['todo', 'To do'], ['done', 'Done'], ['na', 'Not needed']], row.status, (v) => setSwitch((x) => { if (v === (row.onNew ? 'done' : 'todo')) delete x.status[row.item.id]; else x.status[row.item.id] = v; }, null), 'Status of ' + row.item.name);
+    const itemRow = (row) => {
+      const it = row.item;
+      const seen = row.onNew ? el('span', { class: 'pill ok', text: '✓ Seen at ' + newLabel + ' ' + fmtDate(row.onNew, true) })
+        : row.onOld && row.status === 'todo' ? el('span', { class: 'pill close', text: 'Still paid from ' + oldLabel + ' ' + fmtDate(row.onOld, true) }) : null;
+      return el('div', { class: 'switch-row' + (row.status !== 'todo' ? ' is-done' : '') },
+        el('div', { class: 'switch-what' },
+          el('div', { class: 'name' }, it.name, it.amount ? el('span', { class: 'muted', text: ' · ' + money(it.amount) + ' ' + L.FREQS[it.frequency].label.toLowerCase() }) : null),
+          el('div', { class: 'meta', text: it.hint.text }), seen),
+        statusSeg(row));
+    };
+    const rows = pr.rows.slice().sort((a, b) => (a.status === 'todo') === (b.status === 'todo') ? b.item.amount - a.item.amount : a.status === 'todo' ? -1 : 1);
+    const ins = rows.filter((r) => r.item.dir === 'in'), outs = rows.filter((r) => r.item.dir === 'out');
+    const count = (list) => list.filter((r) => r.status !== 'todo').length + ' of ' + list.length + ' sorted';
+    const pct = pr.total ? Math.round((pr.totalDone / pr.total) * 100) : 0;
+    const acctSel = el('select', { 'aria-label': 'Which import is ' + newLabel, onchange: (e) => setSwitch((x) => { x.newAcct = e.target.value || null; }, null) },
+      [el('option', { value: '', text: 'Work it out from my next new import' })].concat(profiles.map((p) => el('option', { value: p.id, text: p.name + (p.lastUsed ? ' (last imported ' + fmtDate(p.lastUsed, true) + ')' : '') }))));
+    acctSel.value = sw.newAcct || '';
+    const taskRows = pr.tasks.map((t) => {
+      const st = sw.tasks[t.id] || 'todo';
+      const box = el('input', { type: 'checkbox', 'aria-label': t.text, onchange: (e) => setSwitch((x) => { if (e.target.checked) x.tasks[t.id] = 'done'; else delete x.tasks[t.id]; }, null) }); box.checked = st === 'done';
+      return el('div', { class: 'switch-task' + (st !== 'todo' ? ' is-done' : '') },
+        el('label', { class: 'check' }, box, el('span', null, el('span', { class: 'name', text: t.text }), el('span', { class: 'meta', text: t.note }))),
+        st === 'na' ? btn('Undo', () => setSwitch((x) => { delete x.tasks[t.id]; }, null), 'small ghost') : st === 'todo' ? btn('Not needed', () => setSwitch((x) => { x.tasks[t.id] = 'na'; }, null), 'small ghost') : null);
+    });
+    return el('div', { class: 'stack' },
+      el('section', { class: 'card switch-head' },
+        el('div', { class: 'switch-progress' }, el('b', { text: pr.totalDone + ' of ' + pr.total + ' done' }), el('span', { class: 'muted small', text: (sw.oldName || sw.newName ? (sw.oldName || 'Old bank') + ' → ' + (sw.newName || 'new bank') + ' · ' : '') + 'started ' + fmtDate(sw.started, true) })),
+        el('div', { class: 'meter ok' }, el('i', { style: 'width:' + pct + '%' })),
+        el('p', { class: 'small muted', text: acctProf ? 'Payments that turn up in your “' + acctProf.name + '” imports tick themselves off.' : 'Import a CSV from ' + newLabel + ' and payments that show up in it tick themselves off. Until then, tick them yourself.' })),
+      card('Money coming in', 'Give each of these your new BSB and account number.', el('span', { class: 'muted small', text: count(ins) }),
+        ins.length ? el('div', { class: 'rows' }, ins.map(itemRow)) : el('p', { class: 'muted small', text: 'No regular money coming in was found. Add your pay with “Add something” below if it’s missing.' })),
+      card('Payments going out', 'Bills, subscriptions and other regular payments. Card payments need your new card; direct debits can be moved with the switching list.', el('span', { class: 'muted small', text: count(outs) }),
+        outs.length ? el('div', { class: 'rows' }, outs.map(itemRow)) : el('p', { class: 'muted small', text: 'No regular payments were found yet.' })),
+      card('Other things to do', null, el('span', { class: 'muted small', text: pr.tasksDone + ' of ' + pr.tasks.length }), el('div', { class: 'rows' }, taskRows)),
+      card('Checklist settings', null, null,
+        el('div', { class: 'switch-setup' }, el('label', null, el('span', { class: 'small muted', text: 'Which import is ' + newLabel + '?' }), acctSel)),
+        el('div', { class: 'top-actions', style: 'margin-top:12px;flex-wrap:wrap' },
+          btn('+ Add something', switchItemForm, 'small'),
+          btn('Look for new payments', () => { let n = 0; commit((s) => { n = L.rescanSwitch(s, today()); }, null); toast(n ? 'Added ' + n + (n === 1 ? ' payment' : ' payments') : 'Nothing new found'); }, 'small'),
+          el('span', { class: 'spacer' }),
+          btn('Finish and remove checklist', () => commit((s) => { s.switch = null; }, 'Checklist removed'), 'small ghost danger'))));
   }
 
   // ---- Monthly summary ----
@@ -1581,7 +1666,7 @@
   if (window.matchMedia) { try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', redrawSoon); } catch (e) { /* old browser */ } }
 
   // ---- Render & routing ----
-  const RENDER = { overview: pageOverview, transactions: pageTransactions, import: pageImport, bills: pageBills, loan: pageLoan, super: pageSuper, spending: pageSpending, summary: pageSummary, preferences: pagePreferences };
+  const RENDER = { overview: pageOverview, transactions: pageTransactions, import: pageImport, bills: pageBills, loan: pageLoan, super: pageSuper, spending: pageSpending, summary: pageSummary, switch: pageSwitch, preferences: pagePreferences };
   // The top-right button does each page's main job.
   function pageActions(page) {
     switch (page) {
@@ -1590,6 +1675,7 @@
       case 'loan': return state.loan.enabled ? [btn('Edit loan', () => loanForm()), btn('Record repayment', payLoan, 'primary')] : [btn('Set up home loan', () => loanForm(), 'primary')];
       case 'super': return [state.super && state.super.profile ? btn('+ Add balance', () => superStatementForm(), 'primary') : btn('Set up super', superProfileForm, 'primary')];
       case 'spending': return [btn('+ Add category', () => categoryForm(), 'primary')];
+      case 'switch': return state.switch ? [btn('Import CSV…', () => goto('import'), 'primary')] : [];
       case 'summary': return [btn('Print or save as PDF', () => { try { window.print(); } catch (e) { toast('Printing isn’t available here.'); } }, 'primary')];
       default: return [];  // Overview has Add buttons in its widgets; Import has its own action bar; Preferences needs none
     }
@@ -1597,6 +1683,7 @@
   function currentPage() { const h = location.hash.slice(1); return RENDER[h] ? h : 'overview'; }
   function render() {
     const page = currentPage(); destroyCharts(); document.body.classList.toggle('on-import', page === 'import' && !!imp);
+    { const n = document.querySelector('#nav a[data-page="switch"]'); if (n) n.hidden = !state.switch && page !== 'switch'; }
     for (const a of document.querySelectorAll('#nav a')) { if (a.dataset.page === page || (page === 'import' && a.dataset.page === 'transactions')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
     $('pageTitle').textContent = PAGES[page].title; $('pageSub').textContent = PAGES[page].sub;
     const banner = $('banner'); banner.replaceChildren();

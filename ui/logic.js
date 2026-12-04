@@ -664,8 +664,16 @@ const BudgetLogic = (() => {
     const tIds = transferIds(state); const transferCat = [...tIds][0] || null;
     const out = { added: 0, billsPaid: 0, loanPaid: 0, transfers: 0, rules: 0 };
     const take = rows.filter((r) => r.include).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    let acct = null;
+    if (o.layout && o.layout.signature) {
+      state.importProfiles = state.importProfiles || [];
+      const ex = state.importProfiles.find((p) => p.signature === o.layout.signature);
+      acct = ex ? ex.id : newId('p');
+      if (!ex) state.importProfiles.push({ id: acct, signature: o.layout.signature, name: String(o.layout.name || 'Bank file').slice(0, 40), map: cleanMap(o.layout.map), lastUsed: o.today || null });
+    }
     for (const r of take) {
       const t = { id: newId('t'), date: r.date, description: r.description, amount: r.amount, categoryId: r.categoryId || null };
+      if (acct) t.acct = acct;
       if (r.payBill && r.billId) {
         const b = state.bills.find((x) => x.id === r.billId);
         if (b) { t.billId = b.id; const next = b.frequency === 'once' ? null : advance(r.billDue, b.frequency); if (!b.nextDue || (next && next > b.nextDue)) b.nextDue = next; out.billsPaid++; }
@@ -697,15 +705,18 @@ const BudgetLogic = (() => {
     { freq: 'weekly', min: 6, max: 8, need: 4 }, { freq: 'fortnightly', min: 13, max: 15, need: 4 }, { freq: 'monthly', min: 27, max: 33, need: 3 },
     { freq: 'quarterly', min: 85, max: 96, need: 3 }, { freq: 'yearly', min: 355, max: 375, need: 2 },
   ];
-  function findRecurring(state, today) {
-    const skipCats = new Set(state.categories.filter((c) => c.kind !== 'spend').map((c) => c.id));
-    const dismissed = new Set((state.dismissed && state.dismissed.recurring) || []);
-    const billKeys = new Set(state.transactions.filter((t) => t.billId).map((t) => merchantKey(t.description)));
+  // Regular payments out that aren't bills yet; with { income: true }, regular money coming in instead (salary, Centrelink…).
+  // { all: true } keeps bills' and dismissed shops too (the bank-switch checklist wants everything).
+  function findRecurring(state, today, opts) {
+    const o = opts || {}; const income = !!o.income;
+    const skipCats = income ? transferIds(state) : new Set(state.categories.filter((c) => c.kind !== 'spend').map((c) => c.id));
+    const dismissed = new Set(income || o.all ? [] : (state.dismissed && state.dismissed.recurring) || []);
+    const billKeys = new Set(income || o.all ? [] : state.transactions.filter((t) => t.billId).map((t) => merchantKey(t.description)));
     const groups = new Map();
     for (const t of state.transactions) {
-      if (t.amount >= 0 || t.billId || t.loan || skipCats.has(t.categoryId)) continue;
+      if ((income ? t.amount <= 0 : t.amount >= 0) || (!o.all && t.billId) || t.loan || skipCats.has(t.categoryId)) continue;
       const k = merchantKey(t.description); if (!k || billKeys.has(k) || dismissed.has(k)) continue;
-      if (state.bills.some((b) => billWords(b).some((w) => wordHas(t.description, w)))) continue;
+      if (!income && !o.all && state.bills.some((b) => billWords(b).some((w) => wordHas(t.description, w)))) continue;
       if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t);
     }
     const out = [];
@@ -716,17 +727,109 @@ const BudgetLogic = (() => {
       const sorted = gaps.slice().sort((a, b) => a - b); const med = sorted[Math.floor(sorted.length / 2)];
       const kind = RECUR.find((r) => med >= r.min && med <= r.max); if (!kind || txs.length < kind.need) continue;
       if (gaps.filter((g) => Math.abs(g - med) <= Math.max(2, med * 0.25)).length < gaps.length * 0.8) continue;
-      const amts = txs.map((t) => -t.amount); const lo = Math.min(...amts), hi = Math.max(...amts); if (hi / lo > 1.25) continue;
+      const amts = txs.map((t) => Math.abs(t.amount)); const lo = Math.min(...amts), hi = Math.max(...amts); if (hi / lo > 1.25) continue;
       const last = txs[txs.length - 1];
       if (daysBetween(last.date, today) > med * 1.6 + 7) continue;   // stopped
       const cats = {}; for (const t of txs) if (t.categoryId) cats[t.categoryId] = (cats[t.categoryId] || 0) + 1;
-      const amount = round2(-last.amount);
+      const amount = round2(Math.abs(last.amount));
       let next = advance(last.date, kind.freq); for (let i = 0; i < 60 && next < today; i++) next = advance(next, kind.freq);
       out.push({ key: k, name: prettyName(last.description), amount, frequency: kind.freq, nextDue: next, lastDate: last.date, count: txs.length,
         categoryId: Object.keys(cats).sort((a, b) => cats[b] - cats[a])[0] || null, monthly: monthlyEquivalent(amount, kind.freq), txIds: txs.map((t) => t.id) });
     }
     return out.sort((a, b) => b.monthly - a.monthly);
   }
+  // ---- Switching banks: a checklist of what to move, built from your own payments ----
+  const SWITCH_TASKS = [
+    { id: 'list', text: 'Ask your new bank to get the 13-month regular payments list from your old bank', note: 'Your old bank has to provide it when your new bank asks. It covers direct debits and direct credits, not card payments or BPAY.' },
+    { id: 'compare', text: 'Check that list against the payments below', note: 'The list can miss things and can include arrangements you’ve already cancelled.' },
+    { id: 'pay', text: 'Give your employer your new BSB and account number', note: 'Ask which pay run it will start from.' },
+    { id: 'ato', text: 'Update your bank details with the ATO in myGov', note: 'So tax refunds go to the new account.' },
+    { id: 'govt', text: 'Update Centrelink and Medicare in myGov', note: 'Skip if you don’t get payments or Medicare refunds.' },
+    { id: 'health', text: 'Update your health fund’s refund account', note: 'And its direct debit for premiums, if it comes out of this account.' },
+    { id: 'payid', text: 'Move your PayID to the new account', note: 'Close it at the old bank first, then register it at the new one.' },
+    { id: 'bpay', text: 'Set up your BPAY billers and saved payees again', note: 'They don’t move with the switching service.' },
+    { id: 'scheduled', text: 'Set up scheduled transfers again', note: 'Savings, rent, pocket money: anything you set up to repeat.' },
+    { id: 'wallet', text: 'Add your new card to Apple Pay or Google Pay, PayPal and online shops', note: 'Card payments aren’t part of the switching service; each company needs your new card.' },
+    { id: 'loan', text: 'Check where your home loan repayments come from', note: 'And whether your offset account is linked to the old bank.', needsLoan: true },
+    { id: 'buffer', text: 'Leave enough in the old account to cover a couple of months of payments', note: 'So a late direct debit doesn’t bounce and cost you a fee.' },
+    { id: 'statements', text: 'Download your old account’s statements', note: 'Keep them for tax records; you lose online access once it’s closed.' },
+    { id: 'close', text: 'Close the old account once nothing has come out of it for a month or two', note: 'Move the last of the money across first.' },
+  ];
+  function payHint(descs, dir) {
+    if (dir === 'in') return { kind: 'in', text: 'Money in · give them your new BSB and account number' };
+    const d = descs.join(' ').toLowerCase();
+    if (/\bbpay\b/.test(d)) return { kind: 'bpay', text: 'BPAY · add the biller in your new bank’s app' };
+    if (/direct debit|\bdd\b|\bdebit\b/.test(d)) return { kind: 'dd', text: 'Direct debit · should be on the 13-month list; switch it, or give them your new account details' };
+    if (/\b(card|visa|mastercard|eftpos|xx\d{4})\b|\.com\b|\bmelbourne au\b|\bsydney au\b|\bau\b/.test(d)) return { kind: 'card', text: 'Card · give them your new card (not covered by the switching service)' };
+    if (/\b(transfer|tfr|osko|payid)\b/.test(d)) return { kind: 'transfer', text: 'Transfer · set it up again in your new bank’s app' };
+    return { kind: 'unknown', text: 'Check your statement to see whether it’s a card, direct debit or BPAY payment' };
+  }
+  // The payments to move: bills, regular payments out, regular money in and the home loan.
+  function buildSwitchItems(state, today) {
+    const items = []; const seen = new Set();
+    const descsFor = (pred) => state.transactions.filter(pred).slice(-6).map((t) => t.description);
+    for (const b of state.bills) {
+      if (b.frequency === 'once') continue;
+      const paid = state.transactions.filter((t) => t.billId === b.id);
+      const key = paid.length ? merchantKey(paid[paid.length - 1].description) : merchantKey(b.name);
+      if (key) seen.add(key);
+      items.push({ id: 'b-' + b.id, key: key || '', billId: b.id, name: b.name, amount: round2(b.amount), frequency: b.frequency, dir: 'out', hint: payHint(paid.map((t) => t.description), 'out') });
+    }
+    for (const [dir, list] of [['out', findRecurring(state, today, { all: true })], ['in', findRecurring(state, today, { income: true })]]) {
+      for (const r of list) {
+        if (seen.has(r.key)) continue; seen.add(r.key);
+        items.push({ id: (dir === 'in' ? 'i-' : 'r-') + r.key.replace(/[^a-z0-9]+/g, '-').slice(0, 40), key: r.key, name: r.name, amount: r.amount, frequency: r.frequency, dir,
+          hint: payHint(descsFor((t) => merchantKey(t.description) === r.key), dir) });
+      }
+    }
+    if (state.loan && state.loan.enabled) items.push({ id: 'loan', key: '', loan: true, name: state.loan.name || 'Home loan', amount: round2(state.loan.repayment + (state.loan.extra || 0)), frequency: state.loan.frequency, dir: 'out', hint: { kind: 'loan', text: 'Loan · ask your lender to take repayments from the new account' } });
+    return items;
+  }
+  function startSwitch(state, opts) {
+    const o = opts || {};
+    return { started: parseDate(o.started) ? o.started : o.today, oldName: String(o.oldName || '').slice(0, 40), newName: String(o.newName || '').slice(0, 40),
+      newAcct: null, knownAccts: (state.importProfiles || []).map((p) => p.id), items: buildSwitchItems(state, o.today), status: {}, tasks: {} };
+  }
+  // Adds payments found since the checklist was made; keeps everything you've already ticked.
+  function rescanSwitch(state, today) {
+    const sw = state.switch; const have = new Set(sw.items.map((i) => i.id)); let added = 0;
+    for (const it of buildSwitchItems(state, today)) if (!have.has(it.id)) { sw.items.push(it); added++; }
+    return added;
+  }
+  // Which import layout is the new bank: the one you picked, or the first new layout imported since you started.
+  function switchNewAcct(state) {
+    const sw = state.switch; if (!sw) return null;
+    const profiles = state.importProfiles || [];
+    if (sw.newAcct && profiles.some((p) => p.id === sw.newAcct)) return sw.newAcct;
+    const fresh = profiles.filter((p) => !sw.knownAccts.includes(p.id));
+    return fresh.length ? fresh.sort((a, b) => String(a.lastUsed || '').localeCompare(String(b.lastUsed || '')))[0].id : null;
+  }
+  function itemMatches(it, t) {
+    if (it.loan) return !!t.loan;
+    if (it.billId && t.billId === it.billId) return true;
+    if (!it.key) return false;
+    if ((it.dir === 'in') !== (t.amount > 0)) return false;
+    const k = merchantKey(t.description); if (k === it.key) return true;
+    const w = rulePatternFor(t.description); return w.length >= 4 && w === rulePatternFor(it.key);
+  }
+  // For each item: last seen on the new account, last seen anywhere else since you started, and its status.
+  function switchProgress(state) {
+    const sw = state.switch; if (!sw) return null;
+    const acct = switchNewAcct(state); const out = []; let done = 0, open = 0;
+    const after = state.transactions.filter((t) => t.date >= sw.started);
+    for (const it of sw.items) {
+      let onNew = null, onOld = null;
+      for (const t of after) if (itemMatches(it, t)) { if (acct && t.acct === acct) { if (!onNew || t.date > onNew) onNew = t.date; } else if (!onOld || t.date > onOld) onOld = t.date; }
+      const set = sw.status[it.id];
+      const status = set || (onNew ? 'done' : 'todo');
+      if (status === 'todo') open++; else done++;
+      out.push({ item: it, onNew, onOld, status, auto: !set && !!onNew });
+    }
+    const tasks = SWITCH_TASKS.filter((t) => !t.needsLoan || (state.loan && state.loan.enabled));
+    const tasksDone = tasks.filter((t) => sw.tasks[t.id] === 'done' || sw.tasks[t.id] === 'na').length;
+    return { acct, rows: out, done, open, tasks, tasksDone, total: out.length + tasks.length, totalDone: done + tasksDone };
+  }
+
   function prettyName(desc) {
     const words = (rulePatternFor(desc) || merchantKey(desc)).split(' ').filter(Boolean);
     return words.map((w) => (w.length <= 3 && w !== 'the' ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1))).join(' ').slice(0, 60) || 'Regular payment';
@@ -782,6 +885,23 @@ const BudgetLogic = (() => {
   // A house photo is only ever a JPEG, PNG or WebP image as a data: URL, so nothing else can sneak in through it.
   const validPhoto = (v) => typeof v === 'string' && v.length <= PHOTO_MAX_CHARS && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(v);
   const idOk = (v) => /^[A-Za-z0-9_-]{1,40}$/.test(String(v));
+  function normaliseSwitch(sw, profiles) {
+    if (!sw || typeof sw !== 'object' || !parseDate(sw.started)) return null;
+    const txt = (v, n) => String(v == null ? '' : v).slice(0, n);
+    const ids = new Set(profiles.map((p) => p.id)); const okStatus = (v) => v === 'done' || v === 'na' || v === 'todo';
+    const items = (Array.isArray(sw.items) ? sw.items : []).filter((i) => i && typeof i.id === 'string' && /^[a-z0-9-]{1,60}$/.test(i.id)).slice(0, 300).map((i) => {
+      const r = { id: i.id, key: typeof i.key === 'string' && /^[a-z0-9& ]{0,60}$/.test(i.key) ? i.key : '', name: txt(i.name, 60), amount: round2(Math.abs(Number(i.amount) || 0)),
+        frequency: FREQS[i.frequency] ? i.frequency : 'monthly', dir: i.dir === 'in' ? 'in' : 'out',
+        hint: { kind: txt(i.hint && i.hint.kind, 12), text: txt(i.hint && i.hint.text, 160) } };
+      if (typeof i.billId === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(i.billId)) r.billId = i.billId;
+      if (i.loan) r.loan = true; if (i.manual) r.manual = true;
+      return r;
+    });
+    const map = (m, keys, keepTodo) => { const out = {}; if (m && typeof m === 'object') for (const k of Object.keys(m)) if (keys.has(k) && okStatus(m[k]) && (keepTodo || m[k] !== 'todo')) out[k] = m[k]; return out; };
+    return { started: sw.started, oldName: txt(sw.oldName, 40), newName: txt(sw.newName, 40), newAcct: ids.has(sw.newAcct) ? sw.newAcct : null,
+      knownAccts: (Array.isArray(sw.knownAccts) ? sw.knownAccts : []).filter((x) => typeof x === 'string').slice(0, 30),
+      items, status: map(sw.status, new Set(items.map((i) => i.id)), true), tasks: map(sw.tasks, new Set(SWITCH_TASKS.map((t) => t.id))) };
+  }
   function normaliseState(o) {
     if (!o || typeof o !== 'object') throw new Error('That file isn’t a Budget Board backup.');
     const s = o.settings || {};
@@ -803,6 +923,7 @@ const BudgetLogic = (() => {
     const transactions = (Array.isArray(o.transactions) ? o.transactions : []).filter((t) => t && idOk(t.id) && parseDate(t.date)).slice(0, MAX_TRANSACTIONS).map((t) => {
       const r = { id: t.id, date: t.date, description: str(t.description, 80), amount: round2(num(t.amount)), categoryId: catIds.has(t.categoryId) ? t.categoryId : null };
       if (t.billId && idOk(t.billId)) r.billId = t.billId;
+      if (t.acct && idOk(t.acct)) r.acct = t.acct;
       if (t.loan && typeof t.loan === 'object') r.loan = { interest: round2(num(t.loan.interest)), principal: round2(num(t.loan.principal)) };
       return r;
     });
@@ -829,7 +950,8 @@ const BudgetLogic = (() => {
       .map((p) => ({ id: p.id, signature: p.signature.slice(0, 500), name: str(p.name, 40) || 'Bank file', map: cleanMap(p.map), lastUsed: parseDate(p.lastUsed) ? p.lastUsed : null }));
     const dz = o.dismissed && typeof o.dismissed === 'object' ? o.dismissed : {};
     const dismissed = { recurring: (Array.isArray(dz.recurring) ? dz.recurring : []).filter((k) => typeof k === 'string' && /^[a-z& ]{1,60}$/.test(k)).slice(0, 500) };
-    return { version: 1, settings, categories, bills, loan, transactions, charts, super: superState, rules, importProfiles, dismissed, isExample: !!o.isExample };
+    const switchState = normaliseSwitch(o.switch, importProfiles);
+    return { version: 1, settings, categories, bills, loan, transactions, charts, super: superState, rules, importProfiles, dismissed, switch: switchState, isExample: !!o.isExample };
   }
 
   // ---- Example data (deterministic for a given date) ----
@@ -859,7 +981,7 @@ const BudgetLogic = (() => {
   function emptyState() {
     return { version: 1, settings: { currency: 'AUD', monthlyIncome: 0, overviewPeriod: 'month' }, categories: defaultCategories(), bills: [],
       loan: { enabled: false, name: 'Home loan', balance: 0, originalBalance: 0, rate: 6, frequency: 'fortnightly', repayment: 0, offset: 0, extra: 0, nextDue: null, categoryId: 'loan', photo: null },
-      transactions: [], charts: defaultCharts(), super: { profile: null, overrides: {}, history: [], returnPreset: 'balanced' }, rules: [], importProfiles: [], dismissed: { recurring: [] }, isExample: false };
+      transactions: [], charts: defaultCharts(), super: { profile: null, overrides: {}, history: [], returnPreset: 'balanced' }, rules: [], importProfiles: [], dismissed: { recurring: [] }, switch: null, isExample: false };
   }
   const EXAMPLE_LIMITS = { groceries: 900, transport: 350, eating: 300, health: 150 };
   function exampleState(today) {
@@ -923,7 +1045,7 @@ const BudgetLogic = (() => {
     return rows.map((r, i) => r.map((v, j) => (i > 0 && j === 3 ? v : q(v))).join(',')).join('\n');
   }
 
-  return { OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
+  return { SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
     round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, cashflow, budgetStatus, summary,
     nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, cleanMap, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, monthBoundsKey, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, IMPORT_MAX_ROWS, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, superRates, superAge, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, defaultCategories, toCSV };
 })();

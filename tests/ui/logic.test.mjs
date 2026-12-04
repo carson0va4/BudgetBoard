@@ -268,3 +268,32 @@ test('clicking a chart bar finds the same transactions the bar adds up', () => {
     }));
   }
 });
+
+test('bank switch: checklist built from payments, ticked off by imports from the new bank', () => {
+  const st = L.exampleState('2026-12-03');
+  st.switch = L.startSwitch(st, { today: '2026-12-03', oldName: 'CommBank', newName: 'ING' });
+  const names = st.switch.items.map((i) => i.dir + ':' + i.name);
+  assert.ok(names.includes('in:Salary')); assert.ok(names.some((n) => n.startsWith('out:Home loan')));
+  let p = L.switchProgress(st); assert.equal(p.done, 0); assert.equal(p.acct, null);
+  // an import from an old layout doesn't tick anything
+  L.applyImport(st, [{ include: true, date: '2026-12-04', description: 'Salary — Brightwater Pty Ltd', amount: 3850, categoryId: 'income' }], { layout: { signature: 'old', name: 'CommBank', map: { date: 0 } }, today: '2026-12-04' });
+  st.switch.knownAccts.push(st.importProfiles.find((x) => x.signature === 'old').id);
+  p = L.switchProgress(st); assert.equal(p.done, 0); assert.equal(p.rows.find((r) => r.item.name === 'Salary').onOld, '2026-12-04');
+  // the first new layout is the new bank
+  L.applyImport(st, [{ include: true, date: '2026-12-18', description: 'Salary — Brightwater Pty Ltd', amount: 3850, categoryId: 'income' }], { layout: { signature: 'ing', name: 'ING', map: { date: 0 } }, today: '2026-12-18' });
+  p = L.switchProgress(st); const sal = p.rows.find((r) => r.item.name === 'Salary');
+  assert.equal(sal.onNew, '2026-12-18'); assert.equal(sal.status, 'done'); assert.ok(sal.auto);
+  // your own choice wins, and survives saving
+  st.switch.status[sal.item.id] = 'todo';
+  const back = L.normaliseState(JSON.parse(JSON.stringify(st)));
+  assert.equal(L.switchProgress(back).rows.find((r) => r.item.name === 'Salary').status, 'todo');
+  assert.ok(back.transactions.some((t) => t.acct));
+  assert.equal(L.normaliseState({ switch: { started: 'nope' } }).switch, null);
+});
+
+test('regular money coming in is found, transfers are not', () => {
+  const st = L.exampleState('2026-12-03');
+  const found = L.findRecurring(st, '2026-12-03', { income: true });
+  assert.ok(found.some((r) => r.name === 'Salary' && r.frequency === 'fortnightly'));
+  assert.ok(!found.some((r) => /transfer/i.test(r.name)));
+});

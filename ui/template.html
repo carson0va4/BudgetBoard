@@ -237,6 +237,21 @@ details.tableview table { margin-top: 8px; font-size: 13px; }
 .rule-row input[type="text"] { width: 180px; }
 .choice-row { display: grid; grid-template-columns: minmax(200px, 260px) 1fr minmax(170px, 220px) auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--grid); }
 .choice-row:first-child { border-top: 0; }
+#nav a[hidden] { display: none; }
+.promo { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 18px; border: 1px dashed var(--grid); border-radius: 12px; font-size: 14px; }
+.switch-setup { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 6px 0 10px; }
+.switch-setup label { display: flex; flex-direction: column; gap: 4px; }
+.switch-head .meter { margin: 10px 0 6px; }
+.switch-progress { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; font-size: 18px; }
+.switch-row, .switch-task { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-top: 1px solid var(--grid); }
+.rows > .switch-row:first-child, .rows > .switch-task:first-child { border-top: 0; }
+.switch-what { min-width: 0; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.switch-row .meta, .switch-task .meta { display: block; font-size: 13px; color: var(--ink-3); }
+.switch-task .check { align-items: flex-start; }
+.switch-task .name { display: block; }
+.is-done .name { color: var(--ink-3); }
+.switch-task.is-done .name { text-decoration: line-through; }
+@media (max-width: 760px) { .switch-row, .switch-task, .promo { flex-direction: column; align-items: stretch; } }
 .period-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .chip-filter { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 12px; border-radius: 999px; background: var(--accent-soft, rgba(20,160,150,.14)); border: 1px solid var(--accent); font-size: 13px; }
 .chip-x { border: 0; background: transparent; color: inherit; font-size: 16px; line-height: 1; padding: 2px 6px; border-radius: 999px; cursor: pointer; }
@@ -339,6 +354,7 @@ dialog::backdrop { background: rgb(8 14 13 / .45); }
       <a href="#loan" data-page="loan"><span class="nav-dot"></span>Home loan</a>
       <a href="#super" data-page="super"><span class="nav-dot"></span>Super</a>
       <a href="#spending" data-page="spending"><span class="nav-dot"></span>Spending</a>
+      <a href="#switch" data-page="switch" hidden><span class="nav-dot"></span>Switching banks</a>
       <a href="#summary" data-page="summary"><span class="nav-dot"></span>Monthly summary</a>
       <a href="#preferences" data-page="preferences"><span class="nav-dot"></span>Preferences</a>
     </nav>

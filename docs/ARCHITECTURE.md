@@ -32,7 +32,7 @@ The whole interface is one HTML page. `ui/build.py` builds it into `src/BudgetBo
 ## Data
 
 Everything is one JSON object, checked field by field by `normaliseState` in `logic.js` whenever it's loaded or imported:
-`settings`, `categories` (each with a fixed colour slot; kinds `spend`, `income`, `loan`, `transfer`), `bills`, `loan` (including `photo`, a JPEG/PNG/WebP data URL), `transactions` (`billId` links a payment to a bill, `loan` holds interest/principal), `charts`, `super` (`profile`, `overrides`, `history`, `returnPreset`), `rules` (category rules for CSV import), `importProfiles` (saved CSV layouts) and `dismissed.recurring` (merchant keys not to suggest as bills).
+`settings`, `categories` (each with a fixed colour slot; kinds `spend`, `income`, `loan`, `transfer`), `bills`, `loan` (including `photo`, a JPEG/PNG/WebP data URL), `transactions` (`billId` links a payment to a bill, `loan` holds interest/principal, `acct` is the `importProfiles` id of the layout it was imported with), `charts`, `super` (`profile`, `overrides`, `history`, `returnPreset`), `rules` (category rules for CSV import), `importProfiles` (saved CSV layouts) `dismissed.recurring` (merchant keys not to suggest as bills), and `switch` (the bank-switch checklist or null: `started`, bank names, `newAcct`, `knownAccts` = layouts that existed when it started, `items` to move, and `status`/`tasks` you've set; `switchProgress` works out the rest).
 
 Transactions in a `transfer` category are left out of every total: aggregates go through `countable(state)`.
 
