@@ -314,3 +314,20 @@ test('bank switch: joint accounts tick per-person jobs for each holder', () => {
   assert.equal(view('pay').parts.length, 0); assert.equal(view('pay').status, 'done');
   assert.match(view('pay').text, /your employer /);
 });
+
+test('subcategories roll up into their main category', () => {
+  const st = L.exampleState('2026-11-20');
+  st.categories.push({ id: 'alcohol', name: 'Alcohol', kind: 'spend', limit: 100, parentId: 'groceries', slot: 9 });
+  const t = st.transactions.find((x) => x.categoryId === 'groceries' && x.date >= '2026-11-01'); t.categoryId = 'alcohol';
+  const s = L.normaliseState(JSON.parse(JSON.stringify(st)));
+  const a = s.categories.find((c) => c.id === 'alcohol'); const g = s.categories.find((c) => c.id === 'groceries');
+  assert.equal(a.parentId, 'groceries'); assert.equal(a.slot, g.slot);
+  const own = L.spendByCategory(L.countable(s), '2026-11-01', '2026-11-30'); const up = L.spendByCategory(L.countable(s), '2026-11-01', '2026-11-30', s);
+  assert.equal(up.groceries, L.round2(own.groceries + own.alcohol)); assert.equal(up.alcohol, undefined);
+  const d = L.chartData(s, { source: 'byCategory', months: 1 }, '2026-11-20');
+  assert.ok(!d.labels.includes('Alcohol')); assert.deepEqual(d.drill(0, d.labels.indexOf('Groceries')).catIds.sort(), ['alcohol', 'groceries']);
+  assert.equal(L.budgetTotal(s), L.budgetTotal(L.exampleState('2026-11-20'))); // parent's budget already covers Alcohol
+  const bad = L.normaliseState({ categories: [{ id: 'a', name: 'A', kind: 'spend', parentId: 'b' }, { id: 'b', name: 'B', kind: 'spend', parentId: 'a' }, { id: 'c', name: 'C', kind: 'income', parentId: 'a' }, { id: 'd', name: 'D', kind: 'spend', parentId: 'b' }] });
+  const pid = (id) => bad.categories.find((c) => c.id === id).parentId || null;
+  assert.equal(pid('a'), null); assert.equal(pid('b'), 'a'); assert.equal(pid('c'), null); assert.equal(pid('d'), null);
+});

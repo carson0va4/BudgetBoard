@@ -262,7 +262,13 @@
   const cat = (id) => state.categories.find((c) => c.id === id) || null;
   const slotVar = (slot) => (slot === -1 ? 'var(--ink-4)' : slot ? 'var(--s' + slot + ')' : 'var(--s-other)');
   const catDot = (id) => { const c = cat(id); return el('span', { class: 'dot', style: 'background:' + slotVar(c ? c.slot : 0), 'aria-hidden': 'true' }); };
-  const catLabel = (id) => el('span', { class: 'cat' }, catDot(id), (cat(id) || { name: 'Uncategorised' }).name);
+  // "Groceries › Alcohol" for a subcategory.
+  const catFull = (id) => { const c = cat(id); if (!c) return 'Uncategorised'; const p = c.parentId ? cat(c.parentId) : null; return p ? p.name + ' › ' + c.name : c.name; };
+  const catLabel = (id) => { const c = cat(id); const p = c && c.parentId ? cat(c.parentId) : null;
+    return el('span', { class: 'cat' }, catDot(id), p ? el('span', { class: 'muted', text: p.name + ' › ' }) : null, c ? c.name : 'Uncategorised'); };
+  // Main categories in order, each followed by its subcategories.
+  const catOrdered = (list) => { const out = []; const tops = list.filter((c) => !c.parentId || !list.some((x) => x.id === c.parentId));
+    for (const t of tops) { out.push(t); for (const ch of list) if (ch.parentId === t.id) out.push(ch); } return out; };
 
   // ---- Dialog forms ----
   function openForm(cfg) {
@@ -309,7 +315,7 @@
     const first = (cfg.focus && inputs[cfg.focus]) || form.querySelector('input:not([type=checkbox]),select');
     if (first) { first.focus(); if (cfg.focus && typeof first.select === 'function' && first.type !== 'date') first.select(); }
   }
-  const catOptions = (kinds, allowNone) => (allowNone ? [{ value: '', label: 'Uncategorised' }] : []).concat(state.categories.filter((c) => kinds.includes(c.kind)).map((c) => ({ value: c.id, label: c.name })));
+  const catOptions = (kinds, allowNone) => (allowNone ? [{ value: '', label: 'Uncategorised' }] : []).concat(catOrdered(state.categories.filter((c) => kinds.includes(c.kind))).map((c) => ({ value: c.id, label: c.parentId ? catFull(c.id) : c.name })));
   const freqOptions = (list) => (list || Object.keys(L.FREQS)).map((k) => ({ value: k, label: L.FREQS[k].label }));
   const moneyOk = (n) => Number.isFinite(n) && n >= 0 && n < 1e8;
 
@@ -447,21 +453,38 @@
 
   function categoryForm(c, opts) {
     const o = opts || {};
+    const kids = c ? state.categories.filter((x) => x.parentId === c.id) : [];
+    const canNest = !kids.length && !(c && (c.kind === 'loan' || c.kind === 'transfer'));
+    const parents = state.categories.filter((x) => !x.parentId && (x.kind === 'spend' || x.kind === 'income') && (!c || x.id !== c.id));
+    const parentField = canNest ? [{ id: 'parentId', label: 'Inside', type: 'select', value: c ? c.parentId || '' : o.parentId || '',
+      options: [{ value: '', label: 'Nothing (a main category)' }].concat(parents.map((x) => ({ value: x.id, label: x.name + (x.kind === 'income' ? ' (income)' : '') }))),
+      hint: 'Pick a main category to make this a subcategory, like Alcohol inside Groceries. Its spending counts towards the main one too.' }] : [];
     openForm({
       title: c ? 'Edit category' : 'Add a category',
-      intro: c && c.kind === 'loan' ? 'This category holds your home loan repayments.' : c && c.kind === 'transfer' ? 'Money moved between your own accounts, like paying off your credit card or saving. It’s left out of money in, money out, budgets and charts.' : (!c && L.nextSlot(state.categories) === 0 ? 'All 8 chart colours are taken, so this category shows as “Other” in charts.' : null),
+      intro: kids.length ? 'Has subcategories: ' + kids.map((x) => x.name).join(', ') + '. Its budget covers them too.' : c && c.kind === 'loan' ? 'This category holds your home loan repayments.' : c && c.kind === 'transfer' ? 'Money moved between your own accounts, like paying off your credit card or saving. It’s left out of money in, money out, budgets and charts.' : (!c && L.nextSlot(state.categories) === 0 ? 'All 8 chart colours are taken, so this category shows as “Other” in charts.' : null),
       fields: [
         { id: 'name', label: 'Name', value: c ? c.name : '' },
+        ...parentField,
         [{ id: 'kind', label: 'Used for', type: 'select', value: c ? c.kind : (o.kind || 'spend'), options: c && c.kind === 'loan' ? [{ value: 'loan', label: 'Home loan' }] : c && c.kind === 'transfer' ? [{ value: 'transfer', label: 'Transfers between my accounts' }] : [{ value: 'spend', label: 'Spending' }, { value: 'income', label: 'Income' }, { value: 'transfer', label: 'Transfers between my accounts' }] },
           { id: 'limit', label: 'Monthly budget', type: 'number', step: '1', min: '0', value: c ? c.limit || '' : '', hint: 'Blank means no limit.' }],
       ],
-      danger: c && c.kind !== 'loan' && !(c.kind === 'transfer' && state.categories.filter((x) => x.kind === 'transfer').length < 2) ? { label: 'Delete', onClick: () => commit((s) => { s.categories = s.categories.filter((x) => x.id !== c.id); for (const t of s.transactions) if (t.categoryId === c.id) t.categoryId = null; for (const b of s.bills) if (b.categoryId === c.id) b.categoryId = null; s.rules = (s.rules || []).filter((x) => x.categoryId !== c.id); }, 'Deleted ' + c.name + '. Its transactions are now uncategorised.') } : null,
+      danger: c && c.kind !== 'loan' && !(c.kind === 'transfer' && state.categories.filter((x) => x.kind === 'transfer').length < 2) ? { label: 'Delete', onClick: () => commit((s) => {
+        // A subcategory's transactions go back to its main category; a main category's subcategories become main categories.
+        const to = c.parentId || null;
+        s.categories = s.categories.filter((x) => x.id !== c.id);
+        for (const x of s.categories) if (x.parentId === c.id) delete x.parentId;
+        for (const t of s.transactions) if (t.categoryId === c.id) t.categoryId = to;
+        for (const b of s.bills) if (b.categoryId === c.id) b.categoryId = to;
+        s.rules = to ? (s.rules || []).map((x) => (x.categoryId === c.id ? Object.assign(x, { categoryId: to }) : x)) : (s.rules || []).filter((x) => x.categoryId !== c.id);
+      }, 'Deleted ' + c.name + (c.parentId ? '. Its transactions are back in ' + (cat(c.parentId) || { name: 'the main category' }).name + '.' : kids.length ? '. Its subcategories are now main categories; its own transactions are uncategorised.' : '. Its transactions are now uncategorised.')) } : null,
       onSubmit: (v) => {
         if (!v.name) return 'Give the category a name.';
         if (state.categories.some((x) => x.name.toLowerCase() === v.name.toLowerCase() && (!c || x.id !== c.id))) return 'There’s already a category with that name.';
         const limit = Number.isFinite(v.limit) && v.limit > 0 ? L.round2(v.limit) : 0;
-        if (c) commit((s) => Object.assign(s.categories.find((x) => x.id === c.id), { name: v.name.slice(0, 40), kind: c.kind === 'loan' || c.kind === 'transfer' ? c.kind : v.kind, limit: v.kind === 'spend' ? limit : 0 }), 'Category updated');
-        else { const id = uid(); commit((s) => s.categories.push({ id, name: v.name.slice(0, 40), kind: v.kind, limit: v.kind === 'spend' ? limit : 0, slot: v.kind === 'income' || v.kind === 'transfer' ? 0 : L.nextSlot(s.categories) }), 'Added ' + v.name); if (o.onCreated) o.onCreated(id); }
+        const parent = v.parentId ? cat(v.parentId) : null; if (parent) v.kind = parent.kind;
+        const nest = (x) => { if (parent) { x.parentId = parent.id; x.slot = parent.slot; } else if (x.parentId) { delete x.parentId; x.slot = x.kind === 'income' ? 0 : L.nextSlot(state.categories); } return x; };
+        if (c) commit((s) => nest(Object.assign(s.categories.find((x) => x.id === c.id), { name: v.name.slice(0, 40), kind: c.kind === 'loan' || c.kind === 'transfer' ? c.kind : v.kind, limit: v.kind === 'spend' ? limit : 0 })), 'Category updated');
+        else { const id = uid(); commit((s) => s.categories.push(nest({ id, name: v.name.slice(0, 40), kind: v.kind, limit: v.kind === 'spend' ? limit : 0, slot: parent ? parent.slot : v.kind === 'income' || v.kind === 'transfer' ? 0 : L.nextSlot(s.categories) })), 'Added ' + v.name + (parent ? ' inside ' + parent.name : '')); if (o.onCreated) o.onCreated(id); }
       },
     });
   }
@@ -674,9 +697,15 @@
 
   function budgetRows(withEdit, period) {
     const per = period || 'month'; const noun = L.OVERVIEW_PERIODS[per].noun;
-    const mb = L.periodBounds(today(), per); const spent = L.spendByCategory(L.countable(state), mb.from, mb.to);
+    const mb = L.periodBounds(today(), per); const own = L.spendByCategory(L.countable(state), mb.from, mb.to); const spent = L.rollUp(state, own);
     const lim = (c) => (per === 'month' ? c.limit : L.perPeriod(c.limit, per));
-    const cs = state.categories.filter((c) => c.kind === 'spend' && (c.limit > 0 || spent[c.id]));
+    const subRows = (c) => withEdit ? state.categories.filter((k) => k.parentId === c.id && (k.limit > 0 || own[k.id])).sort((a, b) => (own[b.id] || 0) - (own[a.id] || 0)).map((k) => {
+      const sp = own[k.id] || 0; const kl = lim(k); const ks = L.budgetStatus(sp, kl);
+      return el('div', { class: 'budget-sub', role: 'button', tabindex: '0', title: 'Edit ' + k.name, onclick: (e) => { e.stopPropagation(); categoryForm(k); }, onkeydown: (e) => { if (e.key === 'Enter') { e.stopPropagation(); categoryForm(k); } } },
+        el('span', { class: 'name', text: '↳ ' + k.name }), el('span', { class: 'amt small' }, el('b', { text: money(sp, 'whole') }), kl ? el('span', { class: 'muted', text: ' of ' + money(kl, 'whole') }) : null,
+          ks === 'over' ? el('span', { class: 'pill over', text: '▲ Over' }) : null));
+    }) : [];
+    const cs = state.categories.filter((c) => c.kind === 'spend' && !c.parentId && (c.limit > 0 || spent[c.id]));
     cs.sort((a, b) => (b.limit > 0) - (a.limit > 0) || (spent[b.id] || 0) - (spent[a.id] || 0));
     if (!cs.length) return el('div', { class: 'empty' }, el('p', { text: 'No spending this ' + noun + ' yet.' }));
     return el('div', { class: 'rows' }, cs.map((c) => {
@@ -684,9 +713,9 @@
       const pill = st === 'over' ? el('span', { class: 'pill over', text: '▲ Over by ' + money(s - limit, 'whole') })
         : st === 'close' ? el('span', { class: 'pill close', text: '● ' + money(limit - s, 'whole') + ' left' })
           : st === 'ok' ? el('span', { class: 'pill ok', text: '✓ ' + money(limit - s, 'whole') + ' left' }) : el('span', { class: 'pill', text: 'No limit' });
-      return el('div', { class: 'budget-row', role: 'button', tabindex: '0', title: 'See ' + c.name + ' transactions this ' + noun, onclick: () => (withEdit ? categoryForm(c) : showRange({ from: mb.from, to: mb.to, dir: 'out', countable: true, catIds: [c.id], label: c.name + ' · ' + L.shortRange(mb.from, mb.to) })), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } },
+      return el('div', { class: 'budget-row', role: 'button', tabindex: '0', title: 'See ' + c.name + ' transactions this ' + noun, onclick: () => (withEdit ? categoryForm(c) : showRange({ from: mb.from, to: mb.to, dir: 'out', countable: true, catIds: L.familyIds(state, [c.id]), label: c.name + ' · ' + L.shortRange(mb.from, mb.to) })), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } },
         el('div', { class: 'budget-top' }, el('span', { class: 'name' }, catDot(c.id), c.name), el('span', { class: 'amt small' }, el('b', { text: money(s, 'whole') }), limit ? el('span', { class: 'muted', text: ' of ' + money(limit, 'whole') }) : null)),
-        limit ? el('div', { class: 'budget-top' }, el('div', { class: 'meter ' + st, style: 'flex:1' }, el('i', { style: 'width:' + Math.min(100, (s / limit) * 100).toFixed(1) + '%' })), pill) : el('div', { class: 'budget-top' }, el('span', { class: 'muted small', text: 'Spent this ' + noun }), pill));
+        limit ? el('div', { class: 'budget-top' }, el('div', { class: 'meter ' + st, style: 'flex:1' }, el('i', { style: 'width:' + Math.min(100, (s / limit) * 100).toFixed(1) + '%' })), pill) : el('div', { class: 'budget-top' }, el('span', { class: 'muted small', text: 'Spent this ' + noun }), pill), ...subRows(c));
     }));
   }
   function widgetSpending() {
@@ -723,7 +752,7 @@
   function filteredTx() {
     const q = ui.txSearch.toLowerCase();
     const g = ui.txRange; const tIds = g ? L.transferIds(state) : null;
-    return state.transactions.filter((t) => (!g || inTxRange(t, g, tIds)) && (ui.txMonth === 'all' || L.monthKey(t.date) === ui.txMonth) && (ui.txCat === 'all' || (ui.txCat === 'none' ? !t.categoryId : t.categoryId === ui.txCat)) && (!q || t.description.toLowerCase().includes(q)));
+    return state.transactions.filter((t) => (!g || inTxRange(t, g, tIds)) && (ui.txMonth === 'all' || L.monthKey(t.date) === ui.txMonth) && (ui.txCat === 'all' || (ui.txCat === 'none' ? !t.categoryId : t.categoryId === ui.txCat || L.topCatId(state, t.categoryId) === ui.txCat)) && (!q || t.description.toLowerCase().includes(q)));
   }
   function pageTransactions() {
     const months = [...new Set(state.transactions.map((t) => L.monthKey(t.date)))].sort().reverse();
@@ -732,7 +761,7 @@
       el('option', { value: 'all', text: 'All months' }), months.map((m) => el('option', { value: m, text: L.parseDate(m + '-01').toLocaleDateString('en-AU', { month: 'long', year: 'numeric' }) })));
     monthSel.value = ui.txMonth;
     const catSel = el('select', { id: 'txCat', 'aria-label': 'Category', onchange: (e) => { ui.txCat = e.target.value; updateTable(); } },
-      el('option', { value: 'all', text: 'All categories' }), state.categories.map((c) => el('option', { value: c.id, text: c.name })), el('option', { value: 'none', text: 'Uncategorised' }));
+      el('option', { value: 'all', text: 'All categories' }), catOrdered(state.categories).map((c) => el('option', { value: c.id, text: c.parentId ? catFull(c.id) : c.name + (state.categories.some((k) => k.parentId === c.id) ? ' (incl. subcategories)' : '') })), el('option', { value: 'none', text: 'Uncategorised' }));
     catSel.value = ui.txCat;
     const search = el('input', { id: 'txSearch', type: 'search', placeholder: 'Search descriptions', value: ui.txSearch, 'aria-label': 'Search descriptions', oninput: (e) => { ui.txSearch = e.target.value; updateTable(); } });
     const sumLine = el('p', { class: 'muted small' }); const host = el('div', { class: 'table-wrap' });
@@ -1322,7 +1351,7 @@
       render();
     } }, [el('option', { value: '', text: 'All categories' + (imp.filter === 'needs' ? '' : ' (' + inTab.length + ')') })]
       .concat(catCount.has('none') || imp.cat === 'none' ? [el('option', { value: 'none', text: 'Uncategorised (' + (catCount.get('none') || 0) + ')' })] : [])
-      .concat(state.categories.filter((c) => catCount.has(c.id) || imp.cat === c.id).sort((a, b) => (catCount.get(b.id) || 0) - (catCount.get(a.id) || 0)).map((c) => el('option', { value: c.id, text: c.name + ' (' + (catCount.get(c.id) || 0) + ')' }))));
+      .concat(state.categories.filter((c) => catCount.has(c.id) || imp.cat === c.id).sort((a, b) => (catCount.get(b.id) || 0) - (catCount.get(a.id) || 0)).map((c) => el('option', { value: c.id, text: catFull(c.id) + ' (' + (catCount.get(c.id) || 0) + ')' }))));
     catFilter.value = imp.cat;
     const shown = imp.showAll ? visible : visible.slice(0, IMPORT_SHOW_ROWS);
     const options = catOptions(['spend', 'income', 'loan', 'transfer'], true).concat([{ value: '__new', label: '+ New category…' }]);
@@ -1590,19 +1619,20 @@
     const plan = card('Monthly plan', 'Where a typical month’s income is meant to go', btn('Edit income', incomeForm, 'small ghost'),
       el('div', { class: 'plan' }, planRow('Income target', s.income), planRow('Home loan repayments', -s.loanMonthly), planRow('Bills (monthly average)', -s.billsMonthly), planRow('Spending budgets', -s.budgets), planRow(s.unallocated >= 0 ? 'Not yet allocated' : 'Over-allocated', s.unallocated, 'total')),
       el('p', { class: 'muted small', text: s.unallocated >= 0 ? 'Room for savings, extra loan repayments or a new budget.' : 'Your plan spends more than your income target. Trim a budget or check your bills.' }));
-    const mb = L.monthBounds(today(), 0); const spent = L.spendByCategory(L.countable(state), mb.from, mb.to);
+    const mb = L.monthBounds(today(), 0); const own = L.spendByCategory(L.countable(state), mb.from, mb.to); const rolled = L.rollUp(state, own);
+    const spent = {}; for (const c of state.categories) spent[c.id] = c.parentId ? own[c.id] || 0 : rolled[c.id] || 0;
     const catTable = el('div', { class: 'table-wrap' }, el('table', null,
       el('thead', null, el('tr', null, el('th', { text: 'Category' }), el('th', { text: 'Used for' }), el('th', { class: 'amt', text: 'Monthly budget' }), el('th', { class: 'amt', text: 'Spent this month' }), el('th', { text: 'Status' }))),
-      el('tbody', null, state.categories.map((c) => {
+      el('tbody', null, catOrdered(state.categories).map((c) => {
         const sp = spent[c.id] || 0; const st = L.budgetStatus(sp, c.limit);
-        return el('tr', { class: 'click', tabindex: '0', onclick: () => categoryForm(c), onkeydown: (e) => { if (e.key === 'Enter') categoryForm(c); } },
-          el('td', null, catLabel(c.id)), el('td', { class: 'muted', text: c.kind === 'spend' ? 'Spending' : c.kind === 'income' ? 'Income' : c.kind === 'transfer' ? 'Transfers (not counted)' : 'Home loan' }),
+        return el('tr', { class: 'click' + (c.parentId ? ' sub-cat' : ''), tabindex: '0', onclick: () => categoryForm(c), onkeydown: (e) => { if (e.key === 'Enter') categoryForm(c); } },
+          el('td', null, c.parentId ? el('span', { class: 'cat' }, el('span', { class: 'muted', text: '↳ ' }), catDot(c.id), c.name) : catLabel(c.id)), el('td', { class: 'muted', text: c.kind === 'spend' ? 'Spending' : c.kind === 'income' ? 'Income' : c.kind === 'transfer' ? 'Transfers (not counted)' : 'Home loan' }),
           el('td', { class: 'amt', text: c.limit ? money(c.limit, 'whole') : '—' }), el('td', { class: 'amt', text: c.kind === 'income' || c.kind === 'transfer' ? '—' : money(sp, 'whole') }),
           el('td', null, st === 'over' ? el('span', { class: 'pill over', text: '▲ Over' }) : st === 'close' ? el('span', { class: 'pill close', text: '● Close to limit' }) : st === 'ok' ? el('span', { class: 'pill ok', text: '✓ On track' }) : el('span', { class: 'muted small', text: c.kind === 'spend' ? 'No limit' : '' })));
       }))));
     return el('div', { class: 'stack' },
-      el('div', { class: 'grid' }, card('This month by category', 'Click a category to set its budget', null, budgetRows(true)), plan),
-      card('Categories', 'Colours stay with a category in every chart', btn('+ Add category', () => categoryForm(), 'primary small'), catTable),
+      el('div', { class: 'grid' }, card('This month by category', 'Click a category to set its budget. Subcategories are listed under their main category and count towards it.', null, budgetRows(true)), plan),
+      card('Categories', 'Colours stay with a category in every chart. To add a subcategory, add a category and pick what it’s inside.', btn('+ Add category', () => categoryForm(), 'primary small'), catTable),
       el('div', { class: 'charts' }, chartCard({ id: 'fixed-bva', title: 'Budget vs spent, this month', source: 'budgetVsActual', type: 'hbar', months: 0 }, { fixed: true }), chartCard({ id: 'fixed-trend', title: 'Top categories over 6 months', source: 'categoryTrend', type: 'line', months: 6 }, { fixed: true })));
   }
   function incomeForm() {

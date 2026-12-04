@@ -8,6 +8,14 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-05
+
+### Added
+- **Subcategories**, one level deep, for example Alcohol inside Groceries. Add or edit a category and choose what it's "Inside". A subcategory uses its main category's colour and shows as "Groceries › Alcohol" in category lists.
+- Totals roll up: the Overview, charts, monthly summary and Budget vs spent count a subcategory inside its main category. Clicking a main category (or its bar in a chart) shows its subcategories' transactions too, and so does filtering Transactions by it.
+- Spending page: subcategories are listed under their main category with their own spending and optional budget. A main category's budget covers its subcategories, so the monthly plan doesn't count them twice.
+- Deleting a subcategory moves its transactions, bills and rules back to its main category. Deleting a main category turns its subcategories into main categories.
+
 ## [0.12.0] - 2026-12-05
 
 ### Added
@@ -155,6 +163,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.13.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.13.0
 [0.12.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.12.0
 [0.11.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.11.0
 [0.10.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.10.0

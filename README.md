@@ -27,6 +27,7 @@ It needs the Microsoft Edge WebView2 Runtime, which comes with Windows 11 and al
 - **Super:** a projection to retirement using current Australian figures, each of which you can set by hand. Also a salary-sacrifice what-if, cap checks, statement balances over time and a "Things to check" list.
 - **Spending:** monthly budgets per category and a monthly plan (income minus loan, bills and budgets).
 - **Monthly summary:** one month at a glance (in, out, saved, changes, largest purchases, bills, loan, super and transfers), ready to print or save as a PDF.
+- **Subcategories:** put Alcohol inside Groceries, and so on. Totals, charts and budgets roll them up into the main category; the Spending page shows the breakdown.
 - **Switching banks:** a checklist built from your own transactions: regular money coming in, bills, subscriptions and direct debits to move, plus the usual one-off jobs (pay details, ATO, PayID, BPAY…). Payments tick themselves off when they turn up in a CSV from your new bank.
 - **Charts:** build your own from nine data sources; every chart also has a table view. Click a bar, point or slice (or an amount in the table) to see the transactions behind it.
 
