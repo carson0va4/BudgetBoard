@@ -739,22 +739,38 @@ const BudgetLogic = (() => {
     return out.sort((a, b) => b.monthly - a.monthly);
   }
   // ---- Switching banks: a checklist of what to move, built from your own payments ----
+  // perPerson: on a joint checklist each account holder ticks it separately; the job is done when both have.
+  // joint / jointNote: wording for two people.
   const SWITCH_TASKS = [
     { id: 'list', text: 'Ask your new bank to get the 13-month regular payments list from your old bank', note: 'Your old bank has to provide it when your new bank asks. It covers direct debits and direct credits, not card payments or BPAY.' },
     { id: 'compare', text: 'Check that list against the payments below', note: 'The list can miss things and can include arrangements you’ve already cancelled.' },
-    { id: 'pay', text: 'Give your employer your new BSB and account number', note: 'Ask which pay run it will start from.' },
-    { id: 'ato', text: 'Update your bank details with the ATO in myGov', note: 'So tax refunds go to the new account.' },
-    { id: 'govt', text: 'Update Centrelink and Medicare in myGov', note: 'Skip if you don’t get payments or Medicare refunds.' },
-    { id: 'health', text: 'Update your health fund’s refund account', note: 'And its direct debit for premiums, if it comes out of this account.' },
-    { id: 'payid', text: 'Move your PayID to the new account', note: 'Close it at the old bank first, then register it at the new one.' },
+    { id: 'login', perPerson: true, text: 'Set up online banking and the app for the new account', note: 'Check you can log in and see the account before moving payments.', jointNote: 'Each of you signs in with your own details, so you can both see and pay from the account.' },
+    { id: 'pay', perPerson: true, text: 'Give your employer your new BSB and account number', note: 'Ask which pay run it will start from.', joint: 'Give your employers your new BSB and account number', jointNote: 'Each of you, with your own employer. Ask which pay run it will start from.' },
+    { id: 'ato', perPerson: true, text: 'Update your bank details with the ATO in myGov', note: 'So tax refunds go to the new account.', jointNote: 'Each of you in your own myGov, so both your tax refunds go to the new account.' },
+    { id: 'govt', perPerson: true, text: 'Update Centrelink and Medicare in myGov', note: 'Skip if you don’t get payments or Medicare refunds.', jointNote: 'Each of you in your own myGov. Mark someone “not needed” if they don’t get payments or refunds.' },
+    { id: 'health', text: 'Update your health fund’s refund account', note: 'And its direct debit for premiums, if it comes out of this account.', jointNote: 'On a couples or family policy one of you can usually do this for both. Its premium direct debit too.' },
+    { id: 'payid', perPerson: true, text: 'Move your PayID to the new account', note: 'Close it at the old bank first, then register it at the new one.', joint: 'Move your PayIDs to the new account', jointNote: 'A PayID belongs to one person’s phone number or email, so each of you moves your own: close it at the old bank first, then register it at the new one.' },
     { id: 'bpay', text: 'Set up your BPAY billers and saved payees again', note: 'They don’t move with the switching service.' },
     { id: 'scheduled', text: 'Set up scheduled transfers again', note: 'Savings, rent, pocket money: anything you set up to repeat.' },
-    { id: 'wallet', text: 'Add your new card to Apple Pay or Google Pay, PayPal and online shops', note: 'Card payments aren’t part of the switching service; each company needs your new card.' },
+    { id: 'wallet', perPerson: true, text: 'Add your new card to Apple Pay or Google Pay, PayPal and online shops', note: 'Card payments aren’t part of the switching service; each company needs your new card.', joint: 'Add your new cards to Apple Pay or Google Pay, PayPal and online shops', jointNote: 'You each have your own card, so each of you updates the shops and subscriptions on your card.' },
     { id: 'loan', text: 'Check where your home loan repayments come from', note: 'And whether your offset account is linked to the old bank.', needsLoan: true },
     { id: 'buffer', text: 'Leave enough in the old account to cover a couple of months of payments', note: 'So a late direct debit doesn’t bounce and cost you a fee.' },
     { id: 'statements', text: 'Download your old account’s statements', note: 'Keep them for tax records; you lose online access once it’s closed.' },
-    { id: 'close', text: 'Close the old account once nothing has come out of it for a month or two', note: 'Move the last of the money across first.' },
+    { id: 'close', text: 'Close the old account once nothing has come out of it for a month or two', note: 'Move the last of the money across first.', jointNote: 'Move the last of the money across first. Banks usually need both of you to agree to close a joint account.' },
   ];
+  function switchPeople(sw) { return sw && Array.isArray(sw.people) && sw.people.length === 2 ? sw.people.map((n, i) => n || 'Person ' + (i + 1)) : []; }
+  // A task's status: 'na' for the whole job, else per person on joint per-person jobs (done when everyone is done or not needed).
+  function switchTaskState(sw, t) {
+    const people = switchPeople(sw); const joint = people.length === 2;
+    const whole = sw.tasks[t.id];
+    const view = { id: t.id, text: joint && t.joint ? t.joint : t.text, note: joint && t.jointNote ? t.jointNote : t.note, parts: [] };
+    if (whole === 'na') return Object.assign(view, { status: 'na' });
+    if (!joint || !t.perPerson) return Object.assign(view, { status: whole === 'done' || (t.perPerson && sw.tasks[t.id + ':0'] === 'done') ? 'done' : 'todo' });
+    view.parts = people.map((name, i) => ({ key: t.id + ':' + i, name, status: whole === 'done' ? 'done' : sw.tasks[t.id + ':' + i] || 'todo' }));
+    const left = view.parts.filter((x) => x.status === 'todo').length;
+    view.status = left ? 'todo' : 'done'; view.started = left < view.parts.length;
+    return view;
+  }
   function payHint(descs, dir) {
     if (dir === 'in') return { kind: 'in', text: 'Money in · give them your new BSB and account number' };
     const d = descs.join(' ').toLowerCase();
@@ -787,7 +803,7 @@ const BudgetLogic = (() => {
   }
   function startSwitch(state, opts) {
     const o = opts || {};
-    return { started: parseDate(o.started) ? o.started : o.today, oldName: String(o.oldName || '').slice(0, 40), newName: String(o.newName || '').slice(0, 40),
+    return { started: parseDate(o.started) ? o.started : o.today, people: Array.isArray(o.people) && o.people.length === 2 ? o.people.map((n) => String(n || '').trim().slice(0, 30)) : [], oldName: String(o.oldName || '').slice(0, 40), newName: String(o.newName || '').slice(0, 40),
       newAcct: null, knownAccts: (state.importProfiles || []).map((p) => p.id), items: buildSwitchItems(state, o.today), status: {}, tasks: {} };
   }
   // Adds payments found since the checklist was made; keeps everything you've already ticked.
@@ -825,8 +841,8 @@ const BudgetLogic = (() => {
       if (status === 'todo') open++; else done++;
       out.push({ item: it, onNew, onOld, status, auto: !set && !!onNew });
     }
-    const tasks = SWITCH_TASKS.filter((t) => !t.needsLoan || (state.loan && state.loan.enabled));
-    const tasksDone = tasks.filter((t) => sw.tasks[t.id] === 'done' || sw.tasks[t.id] === 'na').length;
+    const tasks = SWITCH_TASKS.filter((t) => !t.needsLoan || (state.loan && state.loan.enabled)).map((t) => switchTaskState(sw, t));
+    const tasksDone = tasks.filter((t) => t.status !== 'todo').length;
     return { acct, rows: out, done, open, tasks, tasksDone, total: out.length + tasks.length, totalDone: done + tasksDone };
   }
 
@@ -900,7 +916,9 @@ const BudgetLogic = (() => {
     const map = (m, keys, keepTodo) => { const out = {}; if (m && typeof m === 'object') for (const k of Object.keys(m)) if (keys.has(k) && okStatus(m[k]) && (keepTodo || m[k] !== 'todo')) out[k] = m[k]; return out; };
     return { started: sw.started, oldName: txt(sw.oldName, 40), newName: txt(sw.newName, 40), newAcct: ids.has(sw.newAcct) ? sw.newAcct : null,
       knownAccts: (Array.isArray(sw.knownAccts) ? sw.knownAccts : []).filter((x) => typeof x === 'string').slice(0, 30),
-      items, status: map(sw.status, new Set(items.map((i) => i.id)), true), tasks: map(sw.tasks, new Set(SWITCH_TASKS.map((t) => t.id))) };
+      people: Array.isArray(sw.people) && sw.people.length === 2 ? sw.people.map((n) => txt(n, 30)) : [],
+      items, status: map(sw.status, new Set(items.map((i) => i.id)), true),
+      tasks: map(sw.tasks, new Set(SWITCH_TASKS.flatMap((t) => (t.perPerson ? [t.id, t.id + ':0', t.id + ':1'] : [t.id])))) };
   }
   function normaliseState(o) {
     if (!o || typeof o !== 'object') throw new Error('That file isn’t a Budget Board backup.');
@@ -1045,7 +1063,7 @@ const BudgetLogic = (() => {
     return rows.map((r, i) => r.map((v, j) => (i > 0 && j === 3 ? v : q(v))).join(',')).join('\n');
   }
 
-  return { SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
+  return { switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
     round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, cashflow, budgetStatus, summary,
     nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, cleanMap, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, monthBoundsKey, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, IMPORT_MAX_ROWS, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, superRates, superAge, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, defaultCategories, toCSV };
 })();

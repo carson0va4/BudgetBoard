@@ -941,14 +941,21 @@
       const oldName = el('input', { id: 'swOld', type: 'text', placeholder: 'e.g. CommBank', 'aria-label': 'Old bank' });
       const newName = el('input', { id: 'swNew', type: 'text', placeholder: 'e.g. ING', 'aria-label': 'New bank' });
       const started = el('input', { id: 'swStart', type: 'date', value: today(), 'aria-label': 'Date you started switching' });
+      const p1 = el('input', { id: 'swP1', type: 'text', placeholder: 'e.g. Tim', 'aria-label': 'First account holder' });
+      const p2 = el('input', { id: 'swP2', type: 'text', placeholder: 'e.g. Sam', 'aria-label': 'Second account holder' });
+      const names = el('div', { class: 'switch-setup', hidden: true }, el('label', null, el('span', { class: 'small muted', text: 'First account holder' }), p1), el('label', null, el('span', { class: 'small muted', text: 'Second account holder' }), p2));
+      const who = el('select', { id: 'swWho', 'aria-label': 'Who’s on the account', onchange: (e) => { names.hidden = e.target.value !== 'joint'; } },
+        el('option', { value: 'single', text: 'Just me' }), el('option', { value: 'joint', text: 'Joint account (two of us)' }));
       const n = state.transactions.length;
       return el('div', { class: 'stack' }, card('Start a bank-switch checklist', 'The app looks through your transactions for bills, subscriptions, direct debits and regular money coming in, and lists each one to move. It adds the usual one-off jobs too (pay details, ATO, PayID, BPAY…).', null,
         el('div', { class: 'switch-setup' },
           el('label', null, el('span', { class: 'small muted', text: 'Old bank' }), oldName),
           el('label', null, el('span', { class: 'small muted', text: 'New bank' }), newName),
-          el('label', null, el('span', { class: 'small muted', text: 'Started switching on' }), started)),
+          el('label', null, el('span', { class: 'small muted', text: 'Started switching on' }), started),
+          el('label', null, el('span', { class: 'small muted', text: 'Who’s on the account?' }), who)),
+        names,
         el('p', { class: 'small muted', text: n < 30 ? 'Tip: import a few months of statements from your old bank first, so the checklist can find your regular payments.' : 'It will look through your ' + n + ' transactions. Payments count as moved once they turn up in a CSV from your new bank.' }),
-        el('div', { class: 'top-actions' }, btn('Build my checklist', () => commit((s) => { s.switch = L.startSwitch(s, { today: today(), started: started.value, oldName: oldName.value.trim(), newName: newName.value.trim() }); }, 'Checklist ready'), 'primary'))));
+        el('div', { class: 'top-actions' }, btn('Build my checklist', () => commit((s) => { s.switch = L.startSwitch(s, { today: today(), started: started.value, oldName: oldName.value.trim(), newName: newName.value.trim(), people: who.value === 'joint' ? [p1.value, p2.value] : [] }); }, 'Checklist ready'), 'primary'))));
     }
     const sw = state.switch; const pr = L.switchProgress(state);
     const profiles = state.importProfiles || []; const acctProf = profiles.find((p) => p.id === pr.acct);
@@ -972,13 +979,34 @@
     const acctSel = el('select', { 'aria-label': 'Which import is ' + newLabel, onchange: (e) => setSwitch((x) => { x.newAcct = e.target.value || null; }, null) },
       [el('option', { value: '', text: 'Work it out from my next new import' })].concat(profiles.map((p) => el('option', { value: p.id, text: p.name + (p.lastUsed ? ' (last imported ' + fmtDate(p.lastUsed, true) + ')' : '') }))));
     acctSel.value = sw.newAcct || '';
+    const people = L.switchPeople(sw); const joint = people.length === 2;
     const taskRows = pr.tasks.map((t) => {
-      const st = sw.tasks[t.id] || 'todo';
-      const box = el('input', { type: 'checkbox', 'aria-label': t.text, onchange: (e) => setSwitch((x) => { if (e.target.checked) x.tasks[t.id] = 'done'; else delete x.tasks[t.id]; }, null) }); box.checked = st === 'done';
-      return el('div', { class: 'switch-task' + (st !== 'todo' ? ' is-done' : '') },
-        el('label', { class: 'check' }, box, el('span', null, el('span', { class: 'name', text: t.text }), el('span', { class: 'meta', text: t.note }))),
-        st === 'na' ? btn('Undo', () => setSwitch((x) => { delete x.tasks[t.id]; }, null), 'small ghost') : st === 'todo' ? btn('Not needed', () => setSwitch((x) => { x.tasks[t.id] = 'na'; }, null), 'small ghost') : null);
+      const box = el('input', { type: 'checkbox', 'aria-label': t.text, onchange: (e) => setSwitch((x) => {
+        const on = e.target.checked;
+        if (t.parts.length) { for (const part of t.parts) { if (on) { if (x.tasks[part.key] !== 'na') x.tasks[part.key] = 'done'; } else delete x.tasks[part.key]; } delete x.tasks[t.id]; }
+        else if (on) x.tasks[t.id] = 'done'; else { delete x.tasks[t.id]; delete x.tasks[t.id + ':0']; }
+      }, null) });
+      box.checked = t.status === 'done'; box.indeterminate = t.status === 'todo' && !!t.started;
+      if (t.status === 'na') box.disabled = true;
+      const parts = t.parts.length && t.status !== 'na' ? el('div', { class: 'switch-parts' }, t.parts.map((part) => {
+        const pb = el('input', { type: 'checkbox', 'aria-label': part.name + ': ' + t.text, onchange: (e) => setSwitch((x) => { if (e.target.checked) x.tasks[part.key] = 'done'; else delete x.tasks[part.key]; }, null) });
+        pb.checked = part.status === 'done'; if (part.status === 'na') pb.disabled = true;
+        return el('div', { class: 'switch-part' + (part.status !== 'todo' ? ' is-done' : '') },
+          el('label', { class: 'check' }, pb, el('span', { class: 'name', text: part.name + (part.status === 'na' ? ' · not needed' : '') })),
+          part.status === 'na' ? btn('Undo', () => setSwitch((x) => { delete x.tasks[part.key]; }, null), 'small ghost')
+            : part.status === 'todo' ? btn('Not needed', () => setSwitch((x) => { x.tasks[part.key] = 'na'; }, null), 'small ghost') : null);
+      })) : null;
+      return el('div', { class: 'switch-task' + (t.status !== 'todo' ? ' is-done' : '') + (parts ? ' has-parts' : '') },
+        el('div', { class: 'switch-task-main' },
+          el('label', { class: 'check' }, box, el('span', null, el('span', { class: 'name', text: t.text + (t.status === 'na' ? ' · not needed' : '') }), el('span', { class: 'meta', text: t.note }))),
+          t.status === 'na' ? btn('Undo', () => setSwitch((x) => { delete x.tasks[t.id]; }, null), 'small ghost') : t.status === 'todo' ? btn('Not needed', () => setSwitch((x) => { x.tasks[t.id] = 'na'; }, null), 'small ghost') : null),
+        parts);
     });
+    const whoSel = el('select', { 'aria-label': 'Who’s on the account', onchange: (e) => setSwitch((x) => { x.people = e.target.value === 'joint' ? ['', ''] : []; }, null) },
+      el('option', { value: 'single', text: 'Just me' }), el('option', { value: 'joint', text: 'Joint account (two of us)' }));
+    whoSel.value = joint ? 'joint' : 'single';
+    const nameInput = (i) => el('input', { type: 'text', value: (sw.people || [])[i] || '', placeholder: 'Person ' + (i + 1), 'aria-label': (i ? 'Second' : 'First') + ' account holder',
+      onchange: (e) => setSwitch((x) => { x.people[i] = e.target.value.trim().slice(0, 30); }, null) });
     return el('div', { class: 'stack' },
       el('section', { class: 'card switch-head' },
         el('div', { class: 'switch-progress' }, el('b', { text: pr.totalDone + ' of ' + pr.total + ' done' }), el('span', { class: 'muted small', text: (sw.oldName || sw.newName ? (sw.oldName || 'Old bank') + ' → ' + (sw.newName || 'new bank') + ' · ' : '') + 'started ' + fmtDate(sw.started, true) })),
@@ -988,9 +1016,13 @@
         ins.length ? el('div', { class: 'rows' }, ins.map(itemRow)) : el('p', { class: 'muted small', text: 'No regular money coming in was found. Add your pay with “Add something” below if it’s missing.' })),
       card('Payments going out', 'Bills, subscriptions and other regular payments. Card payments need your new card; direct debits can be moved with the switching list.', el('span', { class: 'muted small', text: count(outs) }),
         outs.length ? el('div', { class: 'rows' }, outs.map(itemRow)) : el('p', { class: 'muted small', text: 'No regular payments were found yet.' })),
-      card('Other things to do', null, el('span', { class: 'muted small', text: pr.tasksDone + ' of ' + pr.tasks.length }), el('div', { class: 'rows' }, taskRows)),
+      card('Other things to do', joint ? 'Jobs you each do yourselves have a tick for each of you. They’re crossed off once you’ve both ticked them.' : null, el('span', { class: 'muted small', text: pr.tasksDone + ' of ' + pr.tasks.length }), el('div', { class: 'rows' }, taskRows)),
       card('Checklist settings', null, null,
-        el('div', { class: 'switch-setup' }, el('label', null, el('span', { class: 'small muted', text: 'Which import is ' + newLabel + '?' }), acctSel)),
+        el('div', { class: 'switch-setup' },
+          el('label', null, el('span', { class: 'small muted', text: 'Which import is ' + newLabel + '?' }), acctSel),
+          el('label', null, el('span', { class: 'small muted', text: 'Who’s on the account?' }), whoSel),
+          joint ? el('label', null, el('span', { class: 'small muted', text: 'First account holder' }), nameInput(0)) : null,
+          joint ? el('label', null, el('span', { class: 'small muted', text: 'Second account holder' }), nameInput(1)) : null),
         el('div', { class: 'top-actions', style: 'margin-top:12px;flex-wrap:wrap' },
           btn('+ Add something', switchItemForm, 'small'),
           btn('Look for new payments', () => { let n = 0; commit((s) => { n = L.rescanSwitch(s, today()); }, null); toast(n ? 'Added ' + n + (n === 1 ? ' payment' : ' payments') : 'Nothing new found'); }, 'small'),

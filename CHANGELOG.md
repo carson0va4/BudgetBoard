@@ -8,6 +8,13 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-05
+
+### Added
+- Switching banks: a **Just me / Joint account** choice, with both account holders' names, when you start a checklist (and later under Checklist settings).
+- On a joint checklist, jobs each person does separately (online banking login, employer, ATO, Centrelink and Medicare, PayID, cards in wallets and shops) get a tick for each of you underneath. The job is crossed off when you've both ticked it or one of you is marked "Not needed", and ticking the main box ticks both. Shared jobs keep a single tick. The wording changes for two people, for example closing a joint account usually needs both of you.
+- A new "Set up online banking and the app for the new account" job.
+
 ## [0.11.0] - 2026-12-05
 
 ### Added
@@ -148,6 +155,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.12.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.12.0
 [0.11.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.11.0
 [0.10.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.10.0
 [0.9.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.9.0

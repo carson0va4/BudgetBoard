@@ -297,3 +297,20 @@ test('regular money coming in is found, transfers are not', () => {
   assert.ok(found.some((r) => r.name === 'Salary' && r.frequency === 'fortnightly'));
   assert.ok(!found.some((r) => /transfer/i.test(r.name)));
 });
+
+test('bank switch: joint accounts tick per-person jobs for each holder', () => {
+  const st = L.exampleState('2026-12-03');
+  st.switch = L.startSwitch(st, { today: '2026-12-03', people: ['Tim', 'Sam'] });
+  const view = (id) => L.switchProgress(st).tasks.find((t) => t.id === id);
+  assert.deepEqual(view('pay').parts.map((p) => p.name), ['Tim', 'Sam']);
+  assert.equal(view('bpay').parts.length, 0);
+  st.switch.tasks['pay:0'] = 'done';
+  assert.equal(view('pay').status, 'todo'); assert.ok(view('pay').started);
+  st.switch.tasks['pay:1'] = 'na';
+  assert.equal(view('pay').status, 'done');
+  const back = L.normaliseState(JSON.parse(JSON.stringify(st)));
+  assert.deepEqual(back.switch.people, ['Tim', 'Sam']); assert.equal(back.switch.tasks['pay:1'], 'na');
+  st.switch.people = [];
+  assert.equal(view('pay').parts.length, 0); assert.equal(view('pay').status, 'done');
+  assert.match(view('pay').text, /your employer /);
+});
