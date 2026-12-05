@@ -271,6 +271,39 @@
     for (const t of tops) { out.push(t); for (const ch of list) if (ch.parentId === t.id) out.push(ch); } return out; };
 
   // ---- Dialog forms ----
+  // Adds a category (optionally inside a main one) and returns its id, or { error }.
+  function createCategory(name, kind, parentId) {
+    name = String(name || '').trim().slice(0, 40);
+    if (!name) return { error: 'Give the category a name.' };
+    if (state.categories.some((x) => x.name.toLowerCase() === name.toLowerCase())) return { error: 'There’s already a category called “' + name + '”.' };
+    const parent = parentId ? cat(parentId) : null; const k = parent ? parent.kind : kind === 'income' ? 'income' : 'spend';
+    const id = uid();
+    commit((s) => { const c = { id, name, kind: k, limit: 0, slot: parent ? parent.slot : k === 'income' ? 0 : L.nextSlot(s.categories) }; if (parent) c.parentId = parent.id; s.categories.push(c); }, 'Added ' + name + (parent ? ' inside ' + parent.name : ''), { noUndo: true });
+    return { id };
+  }
+  const NEW_CAT = '__new';
+  // "+ New category…" inside a popup: a small box under the list, so the form you're filling in stays open.
+  function newCategoryBox(select, kindOf) {
+    let prev = select.value;
+    const name = el('input', { type: 'text', placeholder: 'New category name', 'aria-label': 'New category name', maxlength: '40' });
+    const parents = state.categories.filter((c) => !c.parentId && (c.kind === 'spend' || c.kind === 'income'));
+    const inside = el('select', { 'aria-label': 'Inside' }, [el('option', { value: '', text: 'Not inside another category' })].concat(parents.map((c) => el('option', { value: c.id, text: 'Inside ' + c.name }))));
+    const msg = el('small', { class: 'form-error' });
+    const box = el('div', { class: 'newcat-box', hidden: true }, el('div', { class: 'newcat-row' }, name, inside), msg,
+      el('div', { class: 'newcat-row' }, el('span', { class: 'spacer' }), el('button', { type: 'button', class: 'btn small ghost', text: 'Cancel', onclick: () => { box.hidden = true; select.value = prev; select.dispatchEvent(new Event('input')); } }),
+        el('button', { type: 'button', class: 'btn small primary', text: 'Add category', onclick: add })));
+    function add() {
+      const res = createCategory(name.value, kindOf ? kindOf() : 'spend', inside.value);
+      if (res.error) { msg.textContent = res.error; name.focus(); return; }
+      const opt = el('option', { value: res.id, text: catFull(res.id) });
+      select.insertBefore(opt, select.querySelector('option[value="' + NEW_CAT + '"]'));
+      select.value = res.id; prev = res.id; box.hidden = true; name.value = ''; msg.textContent = '';
+      select.dispatchEvent(new Event('input')); select.focus();
+    }
+    name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+    select.addEventListener('change', () => { if (select.value === NEW_CAT) { box.hidden = false; name.focus(); } else { prev = select.value; box.hidden = true; } });
+    return box;
+  }
   function openForm(cfg) {
     const dlg = $('dlg'); dlg.replaceChildren();
     const form = el('form', { class: 'form', novalidate: true });
@@ -282,11 +315,13 @@
       if (f.type === 'select') {
         input = el('select', { id });
         for (const o of f.options) { const opt = el('option', { value: o.value, text: o.label }); if (String(o.value) === String(f.value)) opt.selected = true; input.append(opt); }
+        if (f.newCategory) input.append(el('option', { value: NEW_CAT, text: '+ New category…' }));
       } else if (f.type === 'checkbox') { input = el('input', { id, type: 'checkbox' }); input.checked = !!f.value; }
       else input = el('input', { id, type: f.type || 'text', value: f.value == null || (typeof f.value === 'number' && !Number.isFinite(f.value)) ? '' : String(f.value), step: f.step, min: f.min, max: f.max, placeholder: f.placeholder, inputmode: f.type === 'number' ? 'decimal' : null, autocomplete: 'off' });
       inputs[f.id] = input;
       if (f.type === 'checkbox') return el('label', { class: 'check' }, input, el('span', { text: f.label }));
-      return el('label', { class: 'field' }, el('span', { text: f.label }), input, f.hint ? el('small', { id: id + '_hint', text: f.hint }) : null);
+      const field = el('label', { class: 'field' }, el('span', { text: f.label }), input, f.hint ? el('small', { id: id + '_hint', text: f.hint }) : null);
+      return f.newCategory ? el('div', { class: 'field-wrap' }, field, newCategoryBox(input, () => (typeof f.newCategory === 'function' ? f.newCategory(inputs) : f.newCategory))) : field;
     };
     for (const f of cfg.fields) form.append(Array.isArray(f) ? el('div', { class: 'field-pair' }, f.map(build)) : build(f));
     const err = el('p', { class: 'form-error', role: 'alert' }); form.append(err);
@@ -303,6 +338,7 @@
     form.addEventListener('submit', (e) => {
       e.preventDefault(); const v = {};
       for (const f of flat) { const i = inputs[f.id]; v[f.id] = f.type === 'checkbox' ? i.checked : f.type === 'number' ? (i.value.trim() === '' ? NaN : Number(i.value)) : i.value.trim(); }
+      for (const f of flat) if (f.newCategory && v[f.id] === NEW_CAT) { err.textContent = 'Add the new category, or pick another one.'; return; }
       const msg = cfg.onSubmit(v); if (msg) { err.textContent = msg; return; }
       dlg.close();
     });
@@ -329,7 +365,7 @@
           { id: 'amount', label: 'Amount', type: 'number', step: '0.01', min: '0', value: t ? Math.abs(t.amount) : '' }],
         { id: 'description', label: 'Description', value: t ? t.description : '', placeholder: 'e.g. Woolworths' },
         [{ id: 'date', label: 'Date', type: 'date', value: t ? t.date : today() },
-          { id: 'categoryId', label: 'Category', type: 'select', value: t ? t.categoryId || '' : (isIn ? 'income' : 'groceries'), options: catOptions(['spend', 'income', 'loan', 'transfer'], true) }],
+          { id: 'categoryId', label: 'Category', type: 'select', value: t ? t.categoryId || '' : (isIn ? 'income' : 'groceries'), options: catOptions(['spend', 'income', 'loan', 'transfer'], true), newCategory: (inp) => (inp.kind.value === 'in' ? 'income' : 'spend') }],
       ].concat(t && sameShop(t).length ? [{ id: 'alsoSame', label: 'Also change the ' + sameShop(t).length + ' other “' + L.prettyName(t.description) + '” ' + (sameShop(t).length === 1 ? 'transaction' : 'transactions') + ' in ' + ((cat(t.categoryId) || { name: 'Uncategorised' }).name) + ' too', type: 'checkbox', value: true }] : [])
         .concat(t && !t.loan && L.rulePatternFor(t.description) ? [{ id: 'remember', label: 'Use this category for “' + L.rulePatternFor(t.description) + '” in future imports', type: 'checkbox', value: false }] : []),
       submit: t ? 'Save' : 'Add',
@@ -361,10 +397,14 @@
   function txCatSelect(t) {
     const s = el('select', { class: 'tx-cat', 'aria-label': 'Category for ' + t.description, onclick: (e) => e.stopPropagation(), onkeydown: (e) => e.stopPropagation(),
       onchange: (e) => {
-        const to = e.target.value || null; const ids = [t.id].concat(sameShop(t).map((x) => x.id));
-        commit((st) => { for (const x of st.transactions) if (ids.includes(x.id)) x.categoryId = to; },
-          (ids.length > 1 ? 'Moved ' + ids.length + ' “' + L.prettyName(t.description) + '” transactions to ' : 'Moved to ') + ((cat(to) || { name: 'Uncategorised' }).name));
-      } }, catOptions(['spend', 'income', 'loan', 'transfer'], true).map((o) => el('option', { value: o.value, text: o.label })));
+        if (e.target.value === NEW_CAT) { e.target.value = t.categoryId || ''; categoryForm(null, { kind: t.amount > 0 ? 'income' : 'spend', onCreated: move }); return; }
+        move(e.target.value || null);
+      } }, catOptions(['spend', 'income', 'loan', 'transfer'], true).concat([{ value: NEW_CAT, label: '+ New category…' }]).map((o) => el('option', { value: o.value, text: o.label })));
+    function move(to) {
+      const ids = [t.id].concat(sameShop(t).map((x) => x.id));
+      commit((st) => { for (const x of st.transactions) if (ids.includes(x.id)) x.categoryId = to; },
+        (ids.length > 1 ? 'Moved ' + ids.length + ' “' + L.prettyName(t.description) + '” transactions to ' : 'Moved to ') + ((cat(to) || { name: 'Uncategorised' }).name));
+    }
     s.value = t.categoryId || '';
     return el('div', { class: 'cat-pick' }, catDot(t.categoryId), s);
   }
@@ -386,7 +426,7 @@
         [{ id: 'amount', label: 'Amount', type: 'number', step: '0.01', min: '0', value: b ? b.amount : pr ? pr.amount : '' },
           { id: 'frequency', label: 'How often', type: 'select', value: b ? b.frequency : pr ? pr.frequency : 'monthly', options: freqOptions() }],
         [{ id: 'nextDue', label: 'Next due', type: 'date', value: b ? b.nextDue || '' : pr ? pr.nextDue : today() },
-          { id: 'categoryId', label: 'Category', type: 'select', value: b ? b.categoryId || '' : pr ? pr.categoryId || '' : 'utilities', options: catOptions(['spend'], true) }],
+          { id: 'categoryId', label: 'Category', type: 'select', value: b ? b.categoryId || '' : pr ? pr.categoryId || '' : 'utilities', options: catOptions(['spend'], true), newCategory: 'spend' }],
         { id: 'autopay', label: 'Paid automatically (direct debit)', type: 'checkbox', value: b ? b.autopay : false },
       ],
       submit: b ? 'Save' : 'Add bill',
@@ -1354,7 +1394,7 @@
       .concat(state.categories.filter((c) => catCount.has(c.id) || imp.cat === c.id).sort((a, b) => (catCount.get(b.id) || 0) - (catCount.get(a.id) || 0)).map((c) => el('option', { value: c.id, text: catFull(c.id) + ' (' + (catCount.get(c.id) || 0) + ')' }))));
     catFilter.value = imp.cat;
     const shown = imp.showAll ? visible : visible.slice(0, IMPORT_SHOW_ROWS);
-    const options = catOptions(['spend', 'income', 'loan', 'transfer'], true).concat([{ value: '__new', label: '+ New category…' }]);
+    const options = catOptions(['spend', 'income', 'loan', 'transfer'], true).concat([{ value: NEW_CAT, label: '+ New category…' }]);
     const body = el('tbody', null, shown.map((p) => {
       const cb = el('input', { type: 'checkbox', 'aria-label': 'Import this row', onchange: (e) => { p.include = e.target.checked; render(); } }); cb.checked = p.include;
       const s = el('select', { 'aria-label': 'Category for ' + p.description, onchange: (e) => { if (e.target.value === '__new') { e.target.value = p.categoryId || ''; newCategoryForRow(p); return; } chooseInList(p, e.target.value); } }, options.map((o) => el('option', { value: o.value, text: o.label })));
@@ -1403,7 +1443,7 @@
       title: r ? 'Edit rule' : 'Add a category rule',
       intro: 'When an imported description contains this text, it gets this category. Longer, more specific text wins over shorter text.',
       fields: [{ id: 'pattern', label: 'Description contains', value: r ? r.pattern : '', placeholder: 'e.g. woolworths' },
-        { id: 'categoryId', label: 'Category', type: 'select', value: r ? r.categoryId : 'groceries', options: catOptions(['spend', 'income', 'loan', 'transfer'], false) }],
+        { id: 'categoryId', label: 'Category', type: 'select', value: r ? r.categoryId : 'groceries', options: catOptions(['spend', 'income', 'loan', 'transfer'], false), newCategory: 'spend' }],
       danger: r ? { label: 'Delete rule', onClick: () => commit((s) => { s.rules = s.rules.filter((x) => x.id !== r.id); }, 'Rule deleted') } : null,
       onSubmit: (v) => {
         const pattern = v.pattern.toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);

@@ -8,6 +8,12 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-05
+
+### Added
+- **+ New category…** at the end of every category list: the Transactions page picker, the transaction, bill and rule forms, and the import screen (which already had it).
+- In a popup form it opens a small box under the list for the name and, optionally, a main category to put it inside. The form you're filling in stays open with your typing kept, and the new category is selected for you. Duplicate names are caught, and Cancel puts the list back as it was.
+
 ## [0.13.0] - 2026-12-05
 
 ### Added
@@ -163,6 +169,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.14.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.14.0
 [0.13.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.13.0
 [0.12.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.12.0
 [0.11.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.11.0
