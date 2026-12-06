@@ -332,6 +332,7 @@
     form.append(discard);
     const actions = el('div', { class: 'form-actions' });
     if (cfg.danger) actions.append(el('button', { type: 'button', class: 'btn ghost danger', text: cfg.danger.label, onclick: () => { dlg.close(); cfg.danger.onClick(); } }));
+    if (cfg.extra) actions.append(el('button', { type: 'button', class: 'btn ghost', text: cfg.extra.label, title: cfg.extra.title || '', onclick: () => { dlg.close(); cfg.extra.onClick(); } }));
     actions.append(el('span', { class: 'spacer' }), el('button', { type: 'button', class: 'btn ghost', text: 'Cancel', onclick: () => dlg.close() }), el('button', { type: 'submit', class: 'btn primary', text: cfg.submit || 'Save' }));
     form.append(actions);
     const flat = cfg.fields.flat();
@@ -370,6 +371,8 @@
         .concat(t && !t.loan && L.rulePatternFor(t.description) ? [{ id: 'remember', label: 'Use this category for “' + L.rulePatternFor(t.description) + '” in future imports', type: 'checkbox', value: false }] : []),
       submit: t ? 'Save' : 'Add',
       danger: t ? { label: 'Delete', onClick: () => deleteTx(t.id) } : null,
+      extra: t && t.billId && state.bills.some((x) => x.id === t.billId) ? { label: 'Open bill', onClick: () => billForm(state.bills.find((x) => x.id === t.billId)) }
+        : t && t.amount < 0 && !t.loan ? { label: 'Make this a bill', title: 'Add a bill filled in from this shop’s payments', onClick: () => billForm(null, L.billPresetFor(state, t, today())) } : null,
       onBuild: (inp) => inp.kind.addEventListener('change', () => { if (!t) inp.categoryId.value = inp.kind.value === 'in' ? 'income' : (state.categories.find((c) => c.kind === 'spend') || { id: '' }).id; }),
       onSubmit: (v) => {
         if (!moneyOk(v.amount) || v.amount === 0) return 'Enter an amount above zero.';
@@ -420,7 +423,8 @@
     const pr = !b && preset ? preset : null;
     openForm({
       title: b ? 'Edit bill' : pr ? 'Add “' + pr.name + '” as a bill' : 'Add a bill',
-      intro: pr ? 'Filled in from ' + pr.count + ' payments in your transactions. Those payments will be linked to the bill.' : null,
+      intro: pr ? (pr.count > 1 ? 'Filled in from ' + pr.count + ' payments in your transactions. Those payments will be linked to the bill.' : 'Filled in from this payment. Check how often it comes out.')
+        + (state.switch ? ' It will be added to your switching banks checklist too.' : '') : state.switch ? 'It will be added to your switching banks checklist too.' : null,
       fields: [
         { id: 'name', label: 'Name', value: b ? b.name : pr ? pr.name : '', placeholder: 'e.g. Electricity' },
         [{ id: 'amount', label: 'Amount', type: 'number', step: '0.01', min: '0', value: b ? b.amount : pr ? pr.amount : '' },
@@ -437,7 +441,11 @@
         if (!L.parseDate(v.nextDue)) return 'Pick the next due date.';
         const row = { name: v.name.slice(0, 60), amount: L.round2(v.amount), frequency: v.frequency, nextDue: v.nextDue, categoryId: v.categoryId || null, autopay: v.autopay };
         if (b) commit((s) => Object.assign(s.bills.find((x) => x.id === b.id), row), 'Bill updated');
-        else { const id = uid(); commit((s) => { s.bills.push(Object.assign({ id }, row)); if (pr) for (const t of s.transactions) if (pr.txIds.includes(t.id)) t.billId = id; }, 'Added ' + row.name); }
+        else {
+          const id = uid(); let onList = false;
+          commit((s) => { s.bills.push(Object.assign({ id }, row)); if (pr) for (const t of s.transactions) if (pr.txIds.includes(t.id)) t.billId = id; onList = L.switchAddBill(s, id); }, null);
+          toast('Added ' + row.name + (onList ? ' · also on your switching banks checklist' : ''), lastUndo);
+        }
       },
     });
   }
@@ -821,7 +829,7 @@
       el('div', { class: 'filters' }, ui.txRange ? el('span', { class: 'chip-filter' }, el('span', { text: ui.txRange.label || rangeLabel(ui.txRange) }), el('button', { type: 'button', class: 'chip-x', 'aria-label': 'Remove this filter', title: 'Remove this filter', text: '×', onclick: () => { ui.txRange = null; render(); } })) : null,
         monthSel, catSel, search, btn('Clear filters', () => { ui.txMonth = 'all'; ui.txCat = 'all'; ui.txSearch = ''; ui.txRange = null; render(); }, 'ghost small'), btn('Import CSV…', () => goto('import'), 'small primary')),
       sumLine, host,
-      el('div', { class: 'card-foot' }, el('span', { text: 'Tip: change a category right in the list (other transactions from the same shop follow), or click a row to edit or delete it.' }), el('span', { class: 'top-actions' }, btn('Copy as CSV', copyCSV, 'small'), btn('Download CSV', () => saveFile('budget-transactions-' + today() + '.csv', L.toCSV(state)), 'small')))), rulesCard(true));
+      el('div', { class: 'card-foot' }, el('span', { text: 'Tip: change a category right in the list (other transactions from the same shop follow), or click a row to edit it, delete it or make it a bill.' }), el('span', { class: 'top-actions' }, btn('Copy as CSV', copyCSV, 'small'), btn('Download CSV', () => saveFile('budget-transactions-' + today() + '.csv', L.toCSV(state)), 'small')))), rulesCard(true));
   }
 
   function pageBills() {

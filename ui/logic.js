@@ -750,6 +750,43 @@ const BudgetLogic = (() => {
     }
     return out.sort((a, b) => b.monthly - a.monthly);
   }
+  // A bill filled in from one transaction and the same shop's other payments out: how often (from the usual gap),
+  // the latest amount, the next due date and the past payments to link. Works with a single payment too (monthly).
+  function billPresetFor(state, t, today) {
+    const key = merchantKey(t.description); const word = rulePatternFor(t.description);
+    const same = (x) => x.amount < 0 && !x.loan && !x.billId && (x.id === t.id || (key && merchantKey(x.description) === key) || (word.length >= 4 && rulePatternFor(x.description) === word));
+    const byDay = new Map(); for (const x of state.transactions) if (same(x) && !byDay.has(x.date)) byDay.set(x.date, x);
+    const txs = [...byDay.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+    let freq = 'monthly';
+    if (txs.length >= 2) {
+      const gaps = []; for (let i = 1; i < txs.length; i++) gaps.push(daysBetween(txs[i - 1].date, txs[i].date));
+      const med = gaps.slice().sort((a, b) => a - b)[Math.floor(gaps.length / 2)];
+      const near = [['weekly', 7], ['fortnightly', 14], ['monthly', 30.4], ['quarterly', 91], ['yearly', 365]].sort((a, b) => Math.abs(Math.log(med / a[1])) - Math.abs(Math.log(med / b[1])))[0];
+      if (Math.abs(Math.log(med / near[1])) < 0.35) freq = near[0];
+    }
+    const last = txs.length ? txs[txs.length - 1] : t;
+    let next = advance(last.date, freq); for (let i = 0; i < 400 && next < today; i++) next = advance(next, freq);
+    const cats = {}; for (const x of txs) if (x.categoryId) cats[x.categoryId] = (cats[x.categoryId] || 0) + 1;
+    // Keep the shop's own spelling ("Zap Fitness (Kingston)" → "Zap Fitness"); all-capitals bank text gets tidied instead.
+    const plain = String(t.description || '').replace(/\([^)]*\)/g, ' ').replace(/\b(card|xx\d+|value date|aus?|nsw|vic|qld|tas|wa|sa|act|nt)\b.*$/i, ' ').replace(/[*#]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const name = /[a-z]/.test(plain) && plain.length >= 3 ? plain.slice(0, 40) : prettyName(t.description);
+    return { key, name, amount: round2(Math.abs(last.amount)), frequency: freq, nextDue: next, count: txs.length,
+      categoryId: t.categoryId || Object.keys(cats).sort((a, b) => cats[b] - cats[a])[0] || null, txIds: txs.map((x) => x.id) };
+  }
+  // A new bill joins a running bank-switch checklist. If the checklist already has that shop as a regular payment,
+  // that line becomes the bill and keeps its tick.
+  function switchAddBill(state, billId) {
+    const sw = state.switch; const b = state.bills.find((x) => x.id === billId);
+    if (!sw || !b || b.frequency === 'once' || sw.items.some((i) => i.billId === billId)) return false;
+    const paid = state.transactions.filter((t) => t.billId === billId);
+    const key = paid.length ? merchantKey(paid[paid.length - 1].description) : merchantKey(b.name);
+    const item = { id: 'b-' + billId.replace(/[^A-Za-z0-9-]/g, '').toLowerCase().slice(0, 50), key: key || '', billId, name: b.name, amount: round2(b.amount), frequency: b.frequency, dir: 'out', hint: payHint(paid.map((t) => t.description), 'out') };
+    if (b.autopay && item.hint.kind === 'unknown') item.hint = { kind: 'dd', text: 'Direct debit · should be on the 13-month list; switch it, or give them your new account details' };
+    const old = key ? sw.items.findIndex((i) => !i.billId && i.dir === 'out' && i.key === key) : -1;
+    if (old >= 0) { const was = sw.items[old].id; if (sw.status[was]) { sw.status[item.id] = sw.status[was]; delete sw.status[was]; } sw.items[old] = item; }
+    else sw.items.push(item);
+    return true;
+  }
   // ---- Switching banks: a checklist of what to move, built from your own payments ----
   // perPerson: on a joint checklist each account holder ticks it separately; the job is done when both have.
   // joint / jointNote: wording for two people.
@@ -801,7 +838,7 @@ const BudgetLogic = (() => {
       const paid = state.transactions.filter((t) => t.billId === b.id);
       const key = paid.length ? merchantKey(paid[paid.length - 1].description) : merchantKey(b.name);
       if (key) seen.add(key);
-      items.push({ id: 'b-' + b.id, key: key || '', billId: b.id, name: b.name, amount: round2(b.amount), frequency: b.frequency, dir: 'out', hint: payHint(paid.map((t) => t.description), 'out') });
+      items.push({ id: 'b-' + b.id.replace(/[^A-Za-z0-9-]/g, '').toLowerCase().slice(0, 50), key: key || '', billId: b.id, name: b.name, amount: round2(b.amount), frequency: b.frequency, dir: 'out', hint: payHint(paid.map((t) => t.description), 'out') });
     }
     for (const [dir, list] of [['out', findRecurring(state, today, { all: true })], ['in', findRecurring(state, today, { income: true })]]) {
       for (const r of list) {
@@ -1083,7 +1120,7 @@ const BudgetLogic = (() => {
     return rows.map((r, i) => r.map((v, j) => (i > 0 && j === 3 ? v : q(v))).join(',')).join('\n');
   }
 
-  return { topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
+  return { billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
     round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, cashflow, budgetStatus, summary,
     nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, cleanMap, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, monthBoundsKey, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, IMPORT_MAX_ROWS, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, superRates, superAge, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, defaultCategories, toCSV };
 })();

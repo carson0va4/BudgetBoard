@@ -331,3 +331,20 @@ test('subcategories roll up into their main category', () => {
   const pid = (id) => bad.categories.find((c) => c.id === id).parentId || null;
   assert.equal(pid('a'), null); assert.equal(pid('b'), 'a'); assert.equal(pid('c'), null); assert.equal(pid('d'), null);
 });
+
+test('make a bill from a transaction, and it joins the switching checklist', () => {
+  const st = L.emptyState(); st.transactions = [];
+  for (let i = 0; i < 6; i++) st.transactions.push({ id: 't' + i, date: L.addDays('2026-10-22', i * 7), description: 'Zap Fitness (Kingston)', amount: -10.99, categoryId: 'health' });
+  const pr = L.billPresetFor(st, st.transactions[5], '2026-12-07');
+  assert.equal(pr.name, 'Zap Fitness'); assert.equal(pr.frequency, 'weekly'); assert.equal(pr.amount, 10.99);
+  assert.equal(pr.nextDue, '2026-12-10'); assert.equal(pr.txIds.length, 6); assert.equal(pr.categoryId, 'health');
+  st.switch = L.startSwitch(st, { today: '2026-12-07' });
+  const was = st.switch.items.find((i) => i.key === pr.key); assert.ok(was); st.switch.status[was.id] = 'done';
+  st.bills.push({ id: 'bzap', name: 'Zap Fitness', amount: 10.99, frequency: 'weekly', nextDue: pr.nextDue, categoryId: 'health', autopay: true });
+  for (const t of st.transactions) t.billId = 'bzap';
+  assert.ok(L.switchAddBill(st, 'bzap'));
+  assert.equal(st.switch.items.filter((i) => i.key === pr.key).length, 1);
+  const item = st.switch.items.find((i) => i.billId === 'bzap'); assert.equal(st.switch.status[item.id], 'done');
+  assert.ok(!L.switchAddBill(st, 'bzap')); // only once
+  assert.equal(L.billPresetFor(st, { id: 'x', date: '2026-12-01', description: 'UGG Australian Collection', amount: -200 }, '2026-12-07').frequency, 'monthly');
+});

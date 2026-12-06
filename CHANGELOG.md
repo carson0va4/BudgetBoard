@@ -8,6 +8,12 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-07
+
+### Added
+- Transactions: **Make this a bill** in the edit form (click a transaction). The bill form is filled in from that shop's payments: name, latest amount, how often (from the usual gap between payments, e.g. weekly), next due date and the most common category. Saving links those past payments to the bill. A transaction that's already part of a bill gets **Open bill** instead.
+- New bills join a running switching-banks checklist automatically, whether you add them from a transaction, from "Looks like regular payments" or by hand. If the checklist already listed that shop as a regular payment, that line becomes the bill and keeps its tick. A bill marked as paid automatically is shown as a direct debit there.
+
 ## [0.14.0] - 2026-12-05
 
 ### Added
@@ -169,6 +175,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.15.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.15.0
 [0.14.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.14.0
 [0.13.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.13.0
 [0.12.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.12.0
