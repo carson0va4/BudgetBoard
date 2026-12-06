@@ -348,3 +348,18 @@ test('make a bill from a transaction, and it joins the switching checklist', () 
   assert.ok(!L.switchAddBill(st, 'bzap')); // only once
   assert.equal(L.billPresetFor(st, { id: 'x', date: '2026-12-01', description: 'UGG Australian Collection', amount: -200 }, '2026-12-07').frequency, 'monthly');
 });
+
+test('rules: the longest matching rule decides, and applying a rule updates existing transactions', () => {
+  const st = L.emptyState(); st.transactions = [
+    { id: 'a', date: '2026-08-03', description: 'Body Fit Training', amount: -131, categoryId: 'health' },
+    { id: 'b', date: '2026-09-03', description: 'Body Fit Training', amount: -131, categoryId: 'health' },
+    { id: 'c', date: '2026-10-10', description: 'The Body Shop Hobart', amount: -45, categoryId: 'health' },
+    { id: 'd', date: '2026-10-11', description: 'Body Fit Training', amount: -131, categoryId: null, loan: true },
+  ];
+  st.rules = [{ id: 'r1', pattern: 'body', categoryId: 'health' }, { id: 'r2', pattern: 'body fit', categoryId: 'eating' }];
+  assert.equal(L.ruleFor(st, 'Body Fit Training').id, 'r2'); assert.equal(L.ruleFor(st, 'The Body Shop').id, 'r1'); assert.equal(L.ruleFor(st, 'Woolworths'), null);
+  assert.equal(L.applyRules(st, 'r2'), 2);
+  assert.deepEqual(st.transactions.map((t) => t.categoryId), ['eating', 'eating', 'health', null]);
+  st.transactions[0].categoryId = 'transport';
+  assert.equal(L.applyRules(st), 1); assert.equal(st.transactions[0].categoryId, 'eating');
+});

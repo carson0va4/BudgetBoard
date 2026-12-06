@@ -534,6 +534,23 @@ const BudgetLogic = (() => {
     const rules = (state.rules || []).filter((r) => catIds.has(r.categoryId)).slice().sort((a, b) => b.pattern.length - a.pattern.length);
     return { hist, catIds, rules };
   }
+  // The rule that decides a description: the longest pattern it contains (the same one an import would use).
+  function ruleFor(state, description) {
+    let best = null; for (const r of state.rules || []) if (wordHas(description, r.pattern) && (!best || r.pattern.length > best.pattern.length)) best = r;
+    return best;
+  }
+  // Puts existing transactions into their rule's category. Only rows a rule decides (the longest matching pattern);
+  // home loan repayments are left alone. `onlyRuleId` limits it to one rule. Returns how many changed.
+  function applyRules(state, onlyRuleId) {
+    const catIds = new Set(state.categories.map((c) => c.id)); let n = 0;
+    for (const t of state.transactions) {
+      if (t.loan) continue;
+      const r = ruleFor(state, t.description);
+      if (!r || !catIds.has(r.categoryId) || (onlyRuleId && r.id !== onlyRuleId) || t.categoryId === r.categoryId) continue;
+      t.categoryId = r.categoryId; n++;
+    }
+    return n;
+  }
   // Picks a category for one row. Order: your rules, your bills, what you chose before, common merchants, then money in = Income.
   function categorise(state, ctx, description, amount) {
     for (const r of ctx.rules) if (wordHas(description, r.pattern)) return { categoryId: r.categoryId, source: 'rule', why: 'Your rule: “' + r.pattern + '”' };
@@ -1120,7 +1137,7 @@ const BudgetLogic = (() => {
     return rows.map((r, i) => r.map((v, j) => (i > 0 && j === 3 ? v : q(v))).join(',')).join('\n');
   }
 
-  return { billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
+  return { ruleFor, applyRules, billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
     round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, cashflow, budgetStatus, summary,
     nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, cleanMap, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, monthBoundsKey, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, IMPORT_MAX_ROWS, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, superRates, superAge, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, defaultCategories, toCSV };
 })();

@@ -8,6 +8,16 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-07
+
+### Added
+- Rules: adding or editing a rule has a ticked option to put the transactions you already have that match it into its category. Before, rules only affected future imports.
+- Rules: **Apply rules to all transactions** (under Category rules) puts every transaction a rule matches into that rule's category, with Undo. "Categorise them from rules" still only fills in uncategorised ones.
+
+### Fixed
+- Editing a transaction now goes by the rule that matches it. If your rule is "body fit", the form offers to change the other "body fit" transactions (not every description starting with "body") and to change that rule's category, instead of making a new "body" rule. When rules overlap, the longest matching one wins, the same as in imports.
+- The same goes for the category picker on the Transactions page: same-shop transactions now means those that match the same rule.
+
 ## [0.15.0] - 2026-12-07
 
 ### Added
@@ -175,6 +185,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.16.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.16.0
 [0.15.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.15.0
 [0.14.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.14.0
 [0.13.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.13.0

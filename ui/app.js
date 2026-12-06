@@ -358,6 +358,7 @@
 
   function txForm(t) {
     const isIn = t ? t.amount >= 0 : false;
+    const rule = t ? L.ruleFor(state, t.description) : null; const shopName = rule ? rule.pattern : t ? L.prettyName(t.description) : '';
     openForm({
       title: t ? 'Edit transaction' : 'Add transaction',
       intro: t && t.loan ? 'This is a home loan repayment. Changing the amount here won’t recalculate the loan; delete it and record the repayment again instead.' : t && t.billId ? 'Recorded when you marked a bill paid.' : null,
@@ -367,8 +368,9 @@
         { id: 'description', label: 'Description', value: t ? t.description : '', placeholder: 'e.g. Woolworths' },
         [{ id: 'date', label: 'Date', type: 'date', value: t ? t.date : today() },
           { id: 'categoryId', label: 'Category', type: 'select', value: t ? t.categoryId || '' : (isIn ? 'income' : 'groceries'), options: catOptions(['spend', 'income', 'loan', 'transfer'], true), newCategory: (inp) => (inp.kind.value === 'in' ? 'income' : 'spend') }],
-      ].concat(t && sameShop(t).length ? [{ id: 'alsoSame', label: 'Also change the ' + sameShop(t).length + ' other “' + L.prettyName(t.description) + '” ' + (sameShop(t).length === 1 ? 'transaction' : 'transactions') + ' in ' + ((cat(t.categoryId) || { name: 'Uncategorised' }).name) + ' too', type: 'checkbox', value: true }] : [])
-        .concat(t && !t.loan && L.rulePatternFor(t.description) ? [{ id: 'remember', label: 'Use this category for “' + L.rulePatternFor(t.description) + '” in future imports', type: 'checkbox', value: false }] : []),
+      ].concat(t && sameShop(t).length ? [{ id: 'alsoSame', label: 'Also change the ' + sameShop(t).length + ' other “' + shopName + '” ' + (sameShop(t).length === 1 ? 'transaction' : 'transactions') + ' in ' + ((cat(t.categoryId) || { name: 'Uncategorised' }).name) + ' too', type: 'checkbox', value: true }] : [])
+        .concat(t && !t.loan && rule ? [{ id: 'remember', label: 'Change your “' + rule.pattern + '” rule to this category too (now ' + ((cat(rule.categoryId) || { name: 'none' }).name) + ')', type: 'checkbox', value: false }]
+          : t && !t.loan && L.rulePatternFor(t.description) ? [{ id: 'remember', label: 'Use this category for “' + L.rulePatternFor(t.description) + '” in future imports', type: 'checkbox', value: false }] : []),
       submit: t ? 'Save' : 'Add',
       danger: t ? { label: 'Delete', onClick: () => deleteTx(t.id) } : null,
       extra: t && t.billId && state.bills.some((x) => x.id === t.billId) ? { label: 'Open bill', onClick: () => billForm(state.bills.find((x) => x.id === t.billId)) }
@@ -379,7 +381,7 @@
         if (!L.parseDate(v.date)) return 'Pick a date.';
         const amount = L.round2(v.kind === 'in' ? v.amount : -v.amount);
         const row = { date: v.date, description: v.description.slice(0, 80) || (v.kind === 'in' ? 'Money in' : 'Money out'), amount, categoryId: v.categoryId || null };
-        const pattern = t && v.remember && row.categoryId ? L.rulePatternFor(row.description) : '';
+        const pattern = t && v.remember && row.categoryId ? (rule ? rule.pattern : L.rulePatternFor(row.description)) : '';
         const alsoIds = t && v.alsoSame && row.categoryId !== (t.categoryId || null) ? sameShop(t).map((x) => x.id) : [];
         if (t) commit((s) => {
           Object.assign(s.transactions.find((x) => x.id === t.id), row);
@@ -392,6 +394,8 @@
   }
   // Other transactions from the same shop that are in the same category as this one (bill and loan payments left alone).
   function sameShop(t) {
+    const rule = L.ruleFor(state, t.description);
+    if (rule) return state.transactions.filter((x) => x.id !== t.id && !x.loan && (x.categoryId || null) === (t.categoryId || null) && L.ruleFor(state, x.description) === rule);
     const k = L.merchantKey(t.description); if (!k) return [];
     const w = L.rulePatternFor(t.description); const wide = w.length >= 4;
     return state.transactions.filter((x) => x.id !== t.id && !x.loan && (x.categoryId || null) === (t.categoryId || null) && (L.merchantKey(x.description) === k || (wide && L.rulePatternFor(x.description) === w)));
@@ -1451,14 +1455,20 @@
       title: r ? 'Edit rule' : 'Add a category rule',
       intro: 'When an imported description contains this text, it gets this category. Longer, more specific text wins over shorter text.',
       fields: [{ id: 'pattern', label: 'Description contains', value: r ? r.pattern : '', placeholder: 'e.g. woolworths' },
-        { id: 'categoryId', label: 'Category', type: 'select', value: r ? r.categoryId : 'groceries', options: catOptions(['spend', 'income', 'loan', 'transfer'], false), newCategory: 'spend' }],
+        { id: 'categoryId', label: 'Category', type: 'select', value: r ? r.categoryId : 'groceries', options: catOptions(['spend', 'income', 'loan', 'transfer'], false), newCategory: 'spend' },
+        { id: 'applyNow', label: 'Also put transactions you already have that match it into this category', type: 'checkbox', value: true }],
       danger: r ? { label: 'Delete rule', onClick: () => commit((s) => { s.rules = s.rules.filter((x) => x.id !== r.id); }, 'Rule deleted') } : null,
       onSubmit: (v) => {
         const pattern = v.pattern.toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
         if (pattern.length < 2) return 'Enter at least two letters to match.';
         if (state.rules.some((x) => x.pattern === pattern && (!r || x.id !== r.id))) return 'There’s already a rule for “' + pattern + '”.';
-        if (r) commit((s) => Object.assign(s.rules.find((x) => x.id === r.id), { pattern, categoryId: v.categoryId }), 'Rule updated');
-        else commit((s) => s.rules.push({ id: uid(), pattern, categoryId: v.categoryId }), 'Rule added');
+        const id = r ? r.id : uid(); let n = 0;
+        commit((s) => {
+          s.rules = s.rules || [];
+          if (r) Object.assign(s.rules.find((x) => x.id === r.id), { pattern, categoryId: v.categoryId }); else s.rules.push({ id, pattern, categoryId: v.categoryId });
+          if (v.applyNow) n = L.applyRules(s, id);
+        }, null);
+        toast((r ? 'Rule updated' : 'Rule added') + (v.applyNow ? (n ? ' · ' + n + (n === 1 ? ' transaction' : ' transactions') + ' moved to ' + (cat(v.categoryId) || { name: '' }).name : ' · no other transactions needed changing') : ''), lastUndo);
       },
     });
   }
@@ -1475,7 +1485,8 @@
         el('tbody', null, (compact ? rules.slice(0, 12) : rules).map((r) => el('tr', { class: 'click', tabindex: '0', onclick: () => ruleForm(r), onkeydown: (e) => { if (e.key === 'Enter') ruleForm(r); } }, el('td', null, el('code', { text: r.pattern })), el('td', null, catLabel(r.categoryId)))))))
         : el('p', { class: 'muted small', text: 'No rules yet. They’re made when you change a category during an import, or you can add one.' }),
       el('div', { class: 'card-foot' }, el('span', { text: compact && rules.length > 12 ? 'Showing 12. See them all in Preferences.' : uncategorised ? uncategorised + ' transactions have no category.' : '' }),
-        uncategorised ? btn('Categorise them from rules', applyRulesToUncategorised, 'small') : el('span')));
+        el('span', { class: 'top-actions' }, uncategorised ? btn('Categorise them from rules', applyRulesToUncategorised, 'small') : null,
+          rules.length ? btn('Apply rules to all transactions', () => { let n = 0; commit((s) => { n = L.applyRules(s); }, null); toast(n ? 'Moved ' + n + (n === 1 ? ' transaction' : ' transactions') + ' to their rule’s category' : 'Everything already matches your rules', n ? lastUndo : null); }, 'small') : null)));
   }
 
   // ---- Superannuation ----

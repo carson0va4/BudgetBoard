@@ -946,6 +946,23 @@ const BudgetLogic = (() => {
     const rules = (state.rules || []).filter((r) => catIds.has(r.categoryId)).slice().sort((a, b) => b.pattern.length - a.pattern.length);
     return { hist, catIds, rules };
   }
+  // The rule that decides a description: the longest pattern it contains (the same one an import would use).
+  function ruleFor(state, description) {
+    let best = null; for (const r of state.rules || []) if (wordHas(description, r.pattern) && (!best || r.pattern.length > best.pattern.length)) best = r;
+    return best;
+  }
+  // Puts existing transactions into their rule's category. Only rows a rule decides (the longest matching pattern);
+  // home loan repayments are left alone. `onlyRuleId` limits it to one rule. Returns how many changed.
+  function applyRules(state, onlyRuleId) {
+    const catIds = new Set(state.categories.map((c) => c.id)); let n = 0;
+    for (const t of state.transactions) {
+      if (t.loan) continue;
+      const r = ruleFor(state, t.description);
+      if (!r || !catIds.has(r.categoryId) || (onlyRuleId && r.id !== onlyRuleId) || t.categoryId === r.categoryId) continue;
+      t.categoryId = r.categoryId; n++;
+    }
+    return n;
+  }
   // Picks a category for one row. Order: your rules, your bills, what you chose before, common merchants, then money in = Income.
   function categorise(state, ctx, description, amount) {
     for (const r of ctx.rules) if (wordHas(description, r.pattern)) return { categoryId: r.categoryId, source: 'rule', why: 'Your rule: “' + r.pattern + '”' };
@@ -1532,7 +1549,7 @@ const BudgetLogic = (() => {
     return rows.map((r, i) => r.map((v, j) => (i > 0 && j === 3 ? v : q(v))).join(',')).join('\n');
   }
 
-  return { billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
+  return { ruleFor, applyRules, billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
     round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, cashflow, budgetStatus, summary,
     nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, cleanMap, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, monthBoundsKey, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, IMPORT_MAX_ROWS, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, superRates, superAge, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, defaultCategories, toCSV };
 })();
@@ -1544,7 +1561,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
 (() => {
   'use strict';
   const L = BudgetLogic;
-  const APP_VERSION = '0.15.0';  // filled in from Directory.Build.props by ui/build.py
+  const APP_VERSION = '0.16.0';  // filled in from Directory.Build.props by ui/build.py
 
   // ---- Tweakable constants ----
   const TEAL = '#0e7f81';               // default accent (custom accent overrides it)
@@ -1900,6 +1917,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
 
   function txForm(t) {
     const isIn = t ? t.amount >= 0 : false;
+    const rule = t ? L.ruleFor(state, t.description) : null; const shopName = rule ? rule.pattern : t ? L.prettyName(t.description) : '';
     openForm({
       title: t ? 'Edit transaction' : 'Add transaction',
       intro: t && t.loan ? 'This is a home loan repayment. Changing the amount here won’t recalculate the loan; delete it and record the repayment again instead.' : t && t.billId ? 'Recorded when you marked a bill paid.' : null,
@@ -1909,8 +1927,9 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
         { id: 'description', label: 'Description', value: t ? t.description : '', placeholder: 'e.g. Woolworths' },
         [{ id: 'date', label: 'Date', type: 'date', value: t ? t.date : today() },
           { id: 'categoryId', label: 'Category', type: 'select', value: t ? t.categoryId || '' : (isIn ? 'income' : 'groceries'), options: catOptions(['spend', 'income', 'loan', 'transfer'], true), newCategory: (inp) => (inp.kind.value === 'in' ? 'income' : 'spend') }],
-      ].concat(t && sameShop(t).length ? [{ id: 'alsoSame', label: 'Also change the ' + sameShop(t).length + ' other “' + L.prettyName(t.description) + '” ' + (sameShop(t).length === 1 ? 'transaction' : 'transactions') + ' in ' + ((cat(t.categoryId) || { name: 'Uncategorised' }).name) + ' too', type: 'checkbox', value: true }] : [])
-        .concat(t && !t.loan && L.rulePatternFor(t.description) ? [{ id: 'remember', label: 'Use this category for “' + L.rulePatternFor(t.description) + '” in future imports', type: 'checkbox', value: false }] : []),
+      ].concat(t && sameShop(t).length ? [{ id: 'alsoSame', label: 'Also change the ' + sameShop(t).length + ' other “' + shopName + '” ' + (sameShop(t).length === 1 ? 'transaction' : 'transactions') + ' in ' + ((cat(t.categoryId) || { name: 'Uncategorised' }).name) + ' too', type: 'checkbox', value: true }] : [])
+        .concat(t && !t.loan && rule ? [{ id: 'remember', label: 'Change your “' + rule.pattern + '” rule to this category too (now ' + ((cat(rule.categoryId) || { name: 'none' }).name) + ')', type: 'checkbox', value: false }]
+          : t && !t.loan && L.rulePatternFor(t.description) ? [{ id: 'remember', label: 'Use this category for “' + L.rulePatternFor(t.description) + '” in future imports', type: 'checkbox', value: false }] : []),
       submit: t ? 'Save' : 'Add',
       danger: t ? { label: 'Delete', onClick: () => deleteTx(t.id) } : null,
       extra: t && t.billId && state.bills.some((x) => x.id === t.billId) ? { label: 'Open bill', onClick: () => billForm(state.bills.find((x) => x.id === t.billId)) }
@@ -1921,7 +1940,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
         if (!L.parseDate(v.date)) return 'Pick a date.';
         const amount = L.round2(v.kind === 'in' ? v.amount : -v.amount);
         const row = { date: v.date, description: v.description.slice(0, 80) || (v.kind === 'in' ? 'Money in' : 'Money out'), amount, categoryId: v.categoryId || null };
-        const pattern = t && v.remember && row.categoryId ? L.rulePatternFor(row.description) : '';
+        const pattern = t && v.remember && row.categoryId ? (rule ? rule.pattern : L.rulePatternFor(row.description)) : '';
         const alsoIds = t && v.alsoSame && row.categoryId !== (t.categoryId || null) ? sameShop(t).map((x) => x.id) : [];
         if (t) commit((s) => {
           Object.assign(s.transactions.find((x) => x.id === t.id), row);
@@ -1934,6 +1953,8 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
   }
   // Other transactions from the same shop that are in the same category as this one (bill and loan payments left alone).
   function sameShop(t) {
+    const rule = L.ruleFor(state, t.description);
+    if (rule) return state.transactions.filter((x) => x.id !== t.id && !x.loan && (x.categoryId || null) === (t.categoryId || null) && L.ruleFor(state, x.description) === rule);
     const k = L.merchantKey(t.description); if (!k) return [];
     const w = L.rulePatternFor(t.description); const wide = w.length >= 4;
     return state.transactions.filter((x) => x.id !== t.id && !x.loan && (x.categoryId || null) === (t.categoryId || null) && (L.merchantKey(x.description) === k || (wide && L.rulePatternFor(x.description) === w)));
@@ -2993,14 +3014,20 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
       title: r ? 'Edit rule' : 'Add a category rule',
       intro: 'When an imported description contains this text, it gets this category. Longer, more specific text wins over shorter text.',
       fields: [{ id: 'pattern', label: 'Description contains', value: r ? r.pattern : '', placeholder: 'e.g. woolworths' },
-        { id: 'categoryId', label: 'Category', type: 'select', value: r ? r.categoryId : 'groceries', options: catOptions(['spend', 'income', 'loan', 'transfer'], false), newCategory: 'spend' }],
+        { id: 'categoryId', label: 'Category', type: 'select', value: r ? r.categoryId : 'groceries', options: catOptions(['spend', 'income', 'loan', 'transfer'], false), newCategory: 'spend' },
+        { id: 'applyNow', label: 'Also put transactions you already have that match it into this category', type: 'checkbox', value: true }],
       danger: r ? { label: 'Delete rule', onClick: () => commit((s) => { s.rules = s.rules.filter((x) => x.id !== r.id); }, 'Rule deleted') } : null,
       onSubmit: (v) => {
         const pattern = v.pattern.toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
         if (pattern.length < 2) return 'Enter at least two letters to match.';
         if (state.rules.some((x) => x.pattern === pattern && (!r || x.id !== r.id))) return 'There’s already a rule for “' + pattern + '”.';
-        if (r) commit((s) => Object.assign(s.rules.find((x) => x.id === r.id), { pattern, categoryId: v.categoryId }), 'Rule updated');
-        else commit((s) => s.rules.push({ id: uid(), pattern, categoryId: v.categoryId }), 'Rule added');
+        const id = r ? r.id : uid(); let n = 0;
+        commit((s) => {
+          s.rules = s.rules || [];
+          if (r) Object.assign(s.rules.find((x) => x.id === r.id), { pattern, categoryId: v.categoryId }); else s.rules.push({ id, pattern, categoryId: v.categoryId });
+          if (v.applyNow) n = L.applyRules(s, id);
+        }, null);
+        toast((r ? 'Rule updated' : 'Rule added') + (v.applyNow ? (n ? ' · ' + n + (n === 1 ? ' transaction' : ' transactions') + ' moved to ' + (cat(v.categoryId) || { name: '' }).name : ' · no other transactions needed changing') : ''), lastUndo);
       },
     });
   }
@@ -3017,7 +3044,8 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
         el('tbody', null, (compact ? rules.slice(0, 12) : rules).map((r) => el('tr', { class: 'click', tabindex: '0', onclick: () => ruleForm(r), onkeydown: (e) => { if (e.key === 'Enter') ruleForm(r); } }, el('td', null, el('code', { text: r.pattern })), el('td', null, catLabel(r.categoryId)))))))
         : el('p', { class: 'muted small', text: 'No rules yet. They’re made when you change a category during an import, or you can add one.' }),
       el('div', { class: 'card-foot' }, el('span', { text: compact && rules.length > 12 ? 'Showing 12. See them all in Preferences.' : uncategorised ? uncategorised + ' transactions have no category.' : '' }),
-        uncategorised ? btn('Categorise them from rules', applyRulesToUncategorised, 'small') : el('span')));
+        el('span', { class: 'top-actions' }, uncategorised ? btn('Categorise them from rules', applyRulesToUncategorised, 'small') : null,
+          rules.length ? btn('Apply rules to all transactions', () => { let n = 0; commit((s) => { n = L.applyRules(s); }, null); toast(n ? 'Moved ' + n + (n === 1 ? ' transaction' : ' transactions') + ' to their rule’s category' : 'Everything already matches your rules', n ? lastUndo : null); }, 'small') : null)));
   }
 
   // ---- Superannuation ----
