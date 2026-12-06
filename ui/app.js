@@ -56,7 +56,7 @@
 
   // ---- State ----
   let state = null;
-  const ui = { txMonth: 'all', txCat: 'all', txSearch: '', txRange: null, superReal: true, summaryMonth: null };
+  const ui = { billMethod: '', txMonth: 'all', txCat: 'all', txSearch: '', txRange: null, superReal: true, summaryMonth: null };
   let fileHandle = null;                 // FileSystemFileHandle of your data file
   let fileStatus = 'none';               // none | connected | needs-permission | error
   let fileError = null, saving = false, saveQueued = false, saveTimer = null;
@@ -428,14 +428,16 @@
     openForm({
       title: b ? 'Edit bill' : pr ? 'Add “' + pr.name + '” as a bill' : 'Add a bill',
       intro: pr ? (pr.count > 1 ? 'Filled in from ' + pr.count + ' payments in your transactions. Those payments will be linked to the bill.' : 'Filled in from this payment. Check how often it comes out.')
-        + (state.switch ? ' It will be added to your switching banks checklist too.' : '') : state.switch ? 'It will be added to your switching banks checklist too.' : null,
+        + (state.switch ? ' It will be added to your switching banks checklist too.' : '') : !b && state.switch ? 'It will be added to your switching banks checklist too.' : null,
       fields: [
         { id: 'name', label: 'Name', value: b ? b.name : pr ? pr.name : '', placeholder: 'e.g. Electricity' },
         [{ id: 'amount', label: 'Amount', type: 'number', step: '0.01', min: '0', value: b ? b.amount : pr ? pr.amount : '' },
           { id: 'frequency', label: 'How often', type: 'select', value: b ? b.frequency : pr ? pr.frequency : 'monthly', options: freqOptions() }],
         [{ id: 'nextDue', label: 'Next due', type: 'date', value: b ? b.nextDue || '' : pr ? pr.nextDue : today() },
           { id: 'categoryId', label: 'Category', type: 'select', value: b ? b.categoryId || '' : pr ? pr.categoryId || '' : 'utilities', options: catOptions(['spend'], true), newCategory: 'spend' }],
-        { id: 'autopay', label: 'Paid automatically (direct debit)', type: 'checkbox', value: b ? b.autopay : false },
+        { id: 'method', label: 'How it’s paid', type: 'select', value: b ? L.billMethod(b) : pr ? pr.method || 'manual' : 'manual',
+          options: Object.entries(L.PAY_METHODS).map(([v, m]) => ({ value: v, label: m.label })),
+          hint: 'Direct debit and card payments come out by themselves. When you switch banks, direct debits move with your account but cards need your new card number.' },
       ],
       submit: b ? 'Save' : 'Add bill',
       danger: b ? { label: 'Delete bill', onClick: () => commit((s) => { s.bills = s.bills.filter((x) => x.id !== b.id); }, 'Deleted ' + b.name + '. Past payments stay in Transactions.') } : null,
@@ -443,7 +445,7 @@
         if (!v.name) return 'Give the bill a name.';
         if (!moneyOk(v.amount) || v.amount === 0) return 'Enter an amount above zero.';
         if (!L.parseDate(v.nextDue)) return 'Pick the next due date.';
-        const row = { name: v.name.slice(0, 60), amount: L.round2(v.amount), frequency: v.frequency, nextDue: v.nextDue, categoryId: v.categoryId || null, autopay: v.autopay };
+        const row = { name: v.name.slice(0, 60), amount: L.round2(v.amount), frequency: v.frequency, nextDue: v.nextDue, categoryId: v.categoryId || null, method: L.PAY_METHODS[v.method] ? v.method : 'manual', autopay: !!(L.PAY_METHODS[v.method] || {}).auto };
         if (b) commit((s) => Object.assign(s.bills.find((x) => x.id === b.id), row), 'Bill updated');
         else {
           const id = uid(); let onList = false;
@@ -715,7 +717,7 @@
       const paid = u.first ? btn(u.loan ? 'Record' : 'Paid', () => (u.loan ? payLoan() : payBill(u.billId)), 'small row-btn') : el('span', { class: 'row-btn' });
       return el('div', { class: 'row' },
         el('div', { class: 'datebox' + (u.overdue ? ' overdue' : '') }, el('b', { text: d.getDate() }), el('span', { text: d.toLocaleDateString('en-AU', { month: 'short' }) })),
-        el('div', { style: 'min-width:0' }, el('div', { class: 'name', text: u.name }), el('div', { class: 'meta' }, el('span', { class: u.overdue ? 'neg' : '', text: relDays(u.date) }), u.autopay ? ' · Direct debit' : '', u.loan ? ' · Home loan' : '')),
+        el('div', { style: 'min-width:0' }, el('div', { class: 'name', text: u.name }), el('div', { class: 'meta' }, el('span', { class: u.overdue ? 'neg' : '', text: relDays(u.date) }), u.method && L.PAY_METHODS[u.method].short ? ' · ' + L.PAY_METHODS[u.method].short : '', u.loan ? ' · Home loan' : '')),
         el('div', { class: 'amt', text: money(u.amount) }), paid);
     })) };
   }
@@ -839,11 +841,16 @@
   function pageBills() {
     const u = L.upcomingBills(state.bills, state.loan, today());
     const next30 = L.round2(u.reduce((s, x) => s + x.amount, 0));
-    const bills = state.bills.slice().sort((a, b) => String(a.nextDue || '9').localeCompare(String(b.nextDue || '9')));
+    const counts = {}; for (const b of state.bills) { const m = L.billMethod(b); counts[m] = (counts[m] || 0) + 1; }
+    if (ui.billMethod && !counts[ui.billMethod]) ui.billMethod = '';
+    const bills = state.bills.filter((b) => !ui.billMethod || L.billMethod(b) === ui.billMethod).sort((a, b) => String(a.nextDue || '9').localeCompare(String(b.nextDue || '9')));
+    const methodFilter = Object.keys(counts).length > 1 ? seg([['', 'All ' + state.bills.length]].concat(Object.keys(L.PAY_METHODS).filter((m) => counts[m]).map((m) => [m, (L.PAY_METHODS[m].short || 'Paid by you') + ' ' + counts[m]])),
+      ui.billMethod || '', (v) => { ui.billMethod = v; render(); }, 'Show bills paid by') : null;
+    const autoN = (counts.dd || 0) + (counts.card || 0);
     const table = bills.length ? el('div', { class: 'table-wrap' }, el('table', null,
       el('thead', null, el('tr', null, ['Bill', 'Category', 'How often', 'Next due'].map((h) => el('th', { text: h })), el('th', { class: 'amt', text: 'Amount' }), el('th', { class: 'amt', text: 'Per month' }), el('th'))),
       el('tbody', null, bills.map((b) => el('tr', { class: 'click', onclick: (e) => { if (!e.target.closest('button')) billForm(b); } },
-        el('td', null, el('b', { text: b.name }), b.autopay ? el('span', { class: 'pill auto', style: 'margin-left:8px', text: 'Direct debit' }) : null),
+        el('td', null, el('b', { text: b.name }), L.PAY_METHODS[L.billMethod(b)].short ? el('span', { class: 'pill ' + (L.PAY_METHODS[L.billMethod(b)].auto ? 'auto' : ''), style: 'margin-left:8px', text: L.PAY_METHODS[L.billMethod(b)].short }) : null),
         el('td', null, catLabel(b.categoryId)), el('td', { text: L.FREQS[b.frequency].label }),
         el('td', null, b.nextDue ? fmtDate(b.nextDue) : '—', b.nextDue ? el('div', { class: 'small ' + (b.nextDue < today() ? 'neg' : 'muted'), text: relDays(b.nextDue) }) : null),
         el('td', { class: 'amt', text: money(b.amount) }), el('td', { class: 'amt muted', text: money(L.monthlyEquivalent(b.amount, b.frequency)) }),
@@ -853,10 +860,11 @@
         el('div', { class: 'tile' }, el('span', { class: 'label', text: 'Bills per month (average)' }), el('span', { class: 'value', text: money(L.billsMonthlyTotal(state.bills), 'whole') }), el('span', { class: 'note', text: state.bills.length + ' bills' })),
         el('div', { class: 'tile' }, el('span', { class: 'label', text: 'Due in the next 30 days' }), el('span', { class: 'value', text: money(next30, 'whole') }), el('span', { class: 'note', text: u.length + ' payments incl. loan' })),
         el('div', { class: 'tile' }, el('span', { class: 'label', text: 'Overdue' }), el('span', { class: 'value ' + (u.some((x) => x.overdue) ? 'neg' : ''), text: String(u.filter((x) => x.overdue && x.first).length) }), el('span', { class: 'note', text: 'Mark them paid once they’re done' })),
-        el('div', { class: 'tile' }, el('span', { class: 'label', text: 'On direct debit' }), el('span', { class: 'value', text: String(state.bills.filter((b) => b.autopay).length) }), el('span', { class: 'note', text: 'Still marked paid by you, so you can check them' }))),
+        el('div', { class: 'tile' }, el('span', { class: 'label', text: 'Paid automatically' }), el('span', { class: 'value', text: String(autoN) }),
+          el('span', { class: 'note', text: autoN ? (counts.dd || 0) + ' direct debit · ' + (counts.card || 0) + ' card. Still marked paid by you.' : 'Set “How it’s paid” on a bill' }))),
       recurringCard(),
       switchPromo(),
-      card('All bills', 'Click a bill to edit it', btn('+ Add bill', () => billForm(), 'primary small'), table),
+      card('All bills', 'Click a bill to edit it', el('span', { class: 'top-actions' }, methodFilter, btn('+ Add bill', () => billForm(), 'primary small')), table),
       el('div', { class: 'grid' }, card('Calendar, next 30 days', null, null, upcomingRows(0).node), chartCard({ id: 'fixed-bills', title: 'What your bills cost each month', source: 'billsByCategory', type: 'hbar', months: 0 }, { fixed: true })));
   }
 

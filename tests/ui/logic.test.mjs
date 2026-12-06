@@ -363,3 +363,17 @@ test('rules: the longest matching rule decides, and applying a rule updates exis
   st.transactions[0].categoryId = 'transport';
   assert.equal(L.applyRules(st), 1); assert.equal(st.transactions[0].categoryId, 'eating');
 });
+
+test('bills: how it is paid, old data, and switching advice per method', () => {
+  const st = L.normaliseState({ bills: [{ id: 'a', name: 'Internet', amount: 85, frequency: 'monthly', autopay: true }, { id: 'b', name: 'Water', amount: 99, frequency: 'quarterly' },
+    { id: 'c', name: 'Netflix', amount: 22.99, frequency: 'monthly', method: 'card' }, { id: 'd', name: 'Rates', amount: 485, frequency: 'quarterly', method: 'bogus', autopay: false }] });
+  assert.deepEqual(st.bills.map((b) => b.method), ['dd', 'manual', 'card', 'manual']);
+  assert.deepEqual(st.bills.map((b) => b.autopay), [true, false, true, false]);
+  st.switch = L.startSwitch(st, { today: '2026-12-07' });
+  const hint = (id) => L.switchProgress(st).rows.find((r) => r.item.billId === id).item.hint.kind;
+  assert.equal(hint('a'), 'dd'); assert.equal(hint('c'), 'card');
+  st.bills.find((b) => b.id === 'd').method = 'bpay';
+  assert.equal(hint('d'), 'bpay'); // follows the bill as it changes
+  const t = { id: 'x', date: '2026-12-01', description: 'Netflix.com Melbourne AU Card xx1234', amount: -22.99 };
+  assert.equal(L.billPresetFor(L.emptyState(), t, '2026-12-07').method, 'card');
+});

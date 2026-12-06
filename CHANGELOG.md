@@ -8,6 +8,17 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-07
+
+### Added
+- Bills: **How it's paid** (Direct debit, Card charged automatically, BPAY, Bank transfer, or I pay it myself) replaces the "Paid automatically" tick box. Bills that were ticked become Direct debit; change any that are really on a card.
+- Bills page: each bill shows how it's paid, the list can be filtered by method, and the "Paid automatically" tile splits direct debit from card. The 30-day calendar shows the method too.
+- Making a bill from a transaction guesses the method from the statement wording (for example "Card xx1234" → Card).
+- Switching banks: each bill's advice follows its method (direct debit: switch it; card: give them your new card; BPAY: add the biller; transfer: set it up again) and updates if you change it.
+
+### Fixed
+- The Edit bill form no longer says it will be added to the switching banks checklist; that note is only for new bills.
+
 ## [0.16.0] - 2026-12-07
 
 ### Added
@@ -185,6 +196,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.17.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.17.0
 [0.16.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.16.0
 [0.15.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.15.0
 [0.14.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.14.0
