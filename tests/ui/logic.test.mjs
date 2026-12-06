@@ -377,3 +377,22 @@ test('bills: how it is paid, old data, and switching advice per method', () => {
   const t = { id: 'x', date: '2026-12-01', description: 'Netflix.com Melbourne AU Card xx1234', amount: -22.99 };
   assert.equal(L.billPresetFor(L.emptyState(), t, '2026-12-07').method, 'card');
 });
+
+test('bills month calendar: weeks, paid and due bills, paydays and totals', () => {
+  const st = L.exampleState('2026-12-07');
+  const c = L.monthCalendar(st, '2026-12', '2026-12-07');
+  assert.equal(c.label, 'December 2026');
+  assert.equal(c.weeks[0].days[0].date, '2026-11-30'); assert.equal(c.weeks.every((w) => w.days.length === 7), true);
+  const all = c.weeks.flatMap((w) => w.days);
+  assert.ok(all.find((d) => d.date === '2026-12-07').isToday);
+  const items = all.filter((d) => d.inMonth).flatMap((d) => d.items);
+  assert.ok(items.some((i) => i.kind === 'pay')); assert.ok(items.some((i) => i.paid && i.kind !== 'pay')); assert.ok(items.some((i) => !i.paid && i.kind === 'bill'));
+  const out = L.round2(items.filter((i) => i.kind !== 'pay').reduce((a, i) => a + i.amount, 0));
+  assert.equal(out, c.out);
+  for (const w of c.weeks) assert.equal(w.out, L.round2(w.days.flatMap((d) => d.items).filter((i) => i.kind !== 'pay').reduce((a, i) => a + i.amount, 0)));
+  // a future month only has due items and expected paydays
+  const f = L.monthCalendar(st, '2027-03', '2026-12-07');
+  assert.ok(f.weeks.flatMap((w) => w.days).flatMap((d) => d.items).every((i) => !i.paid));
+  assert.equal(L.normaliseState({ settings: { billView: 'month' } }).settings.billView, 'month');
+  assert.equal(L.normaliseState({ settings: { billView: 'x' } }).settings.billView, 'list');
+});

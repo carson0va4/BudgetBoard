@@ -8,6 +8,14 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-07
+
+### Added
+- Bills: the calendar card has a **List | Month** switch, and the app remembers your choice. Month shows a Monday-to-Sunday grid with each bill and loan repayment on its day, coloured by category, with the amount underneath. Paid ones are ticked and faded, overdue days are outlined in red, and paydays (from your regular income) are green.
+- A **Week** column totals what goes out (and any pay coming in) each week, and the heading gives the month's bills and paydays.
+- ‹ › move between months (up to a year either way), with a "This month" button to come back. Past months show what was paid; future months show what's due.
+- Click a day to see everything on it, with **Mark paid** / **Record** for the next one due and **Edit** for the bill or loan.
+
 ## [0.18.0] - 2026-12-07
 
 ### Changed
@@ -202,6 +210,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.19.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.19.0
 [0.18.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.18.0
 [0.17.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.17.0
 [0.16.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.16.0

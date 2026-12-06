@@ -124,6 +124,46 @@ const BudgetLogic = (() => {
     }
     return out.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.name.localeCompare(b.name));
   }
+  // A month laid out Monday to Sunday for the Bills calendar. Each day lists bills and loan repayments
+  // (already paid from transactions, due or overdue from the bills) and paydays (money in that repeats).
+  function monthCalendar(state, key, today) {
+    const mb = monthBoundsKey(key);
+    const first = parseDate(mb.from); const start = addDays(mb.from, -((first.getDay() + 6) % 7));
+    const last = parseDate(mb.to); const end = addDays(mb.to, (7 - last.getDay()) % 7);
+    const items = new Map(); const add = (d, it) => { if (d < start || d > end) return; if (!items.has(d)) items.set(d, []); items.get(d).push(it); };
+    const billName = new Map(state.bills.map((b) => [b.id, b]));
+    // Paid: bill payments and loan repayments already in your transactions.
+    for (const t of state.transactions) {
+      if (t.date < start || t.date > end || t.amount >= 0 || !(t.billId || t.loan)) continue;
+      const b = t.billId && billName.get(t.billId);
+      add(t.date, { kind: t.loan ? 'loan' : 'bill', paid: true, name: b ? b.name : t.loan ? (state.loan && state.loan.name) || 'Home loan' : t.description, amount: round2(-t.amount), billId: t.billId || null, categoryId: t.categoryId || (b && b.categoryId) || null, method: b ? billMethod(b) : null });
+    }
+    // Due (and overdue): from today, or from the earliest overdue bill, to the end of the grid.
+    if (end >= today || state.bills.some((b) => b.nextDue && b.nextDue < today)) {
+      for (const u of upcomingBills(state.bills, state.loan, today, Math.max(0, daysBetween(today, end)))) {
+        if (u.date < start) continue;
+        add(u.date, { kind: u.loan ? 'loan' : 'bill', paid: false, overdue: u.overdue, first: u.first, name: u.name, amount: u.amount, billId: u.billId || null, categoryId: u.categoryId || null, method: u.method || null });
+      }
+    }
+    // Paydays: money in you've had, plus the next ones expected from regular income.
+    const income = findRecurring(state, today, { income: true });
+    for (const r of income) {
+      for (const t of state.transactions) if (t.amount > 0 && t.date >= start && t.date <= end && merchantKey(t.description) === r.key) add(t.date, { kind: 'pay', paid: true, name: r.name, amount: round2(t.amount) });
+      let d = r.nextDue; for (let i = 0; i < 60 && d && d <= end; i++) { if (d >= today && d >= start) add(d, { kind: 'pay', paid: false, name: r.name, amount: r.amount }); d = advance(d, r.frequency); }
+    }
+    const weeks = []; let outMonth = 0, inMonth = 0;
+    for (let w = start; w <= end; w = addDays(w, 7)) {
+      const days = []; let out = 0, inn = 0;
+      for (let i = 0; i < 7; i++) {
+        const d = addDays(w, i); const list = (items.get(d) || []).sort((a, b) => (a.kind === 'pay') - (b.kind === 'pay') || b.amount - a.amount);
+        const own = d >= mb.from && d <= mb.to;
+        for (const it of list) { if (it.kind === 'pay') { inn += it.amount; if (own) inMonth += it.amount; } else { out += it.amount; if (own) outMonth += it.amount; } }
+        days.push({ date: d, inMonth: own, isToday: d === today, past: d < today, items: list });
+      }
+      weeks.push({ days, out: round2(out), in: round2(inn) });
+    }
+    return { key, label: parseDate(mb.from).toLocaleString('en-AU', { month: 'long', year: 'numeric' }), weeks, out: round2(outMonth), in: round2(inMonth) };
+  }
   function billsMonthlyTotal(bills) { return round2(bills.reduce((s, b) => s + monthlyEquivalent(b.amount, b.frequency), 0)); }
 
   // ---- Home loan ----
@@ -1009,7 +1049,7 @@ const BudgetLogic = (() => {
   function normaliseState(o) {
     if (!o || typeof o !== 'object') throw new Error('That file isn’t a Budget Board backup.');
     const s = o.settings || {};
-    const settings = { currency: /^[A-Z]{3}$/.test(s.currency) ? s.currency : 'AUD', monthlyIncome: num(s.monthlyIncome, 0), overviewPeriod: OVERVIEW_PERIODS[s.overviewPeriod] ? s.overviewPeriod : 'month' };
+    const settings = { currency: /^[A-Z]{3}$/.test(s.currency) ? s.currency : 'AUD', monthlyIncome: num(s.monthlyIncome, 0), overviewPeriod: OVERVIEW_PERIODS[s.overviewPeriod] ? s.overviewPeriod : 'month', billView: s.billView === 'month' ? 'month' : 'list' };
     const categories = (Array.isArray(o.categories) ? o.categories : []).filter((c) => c && idOk(c.id)).slice(0, 60).map((c) => ({
       id: c.id, name: str(c.name, 40) || 'Unnamed', kind: ['spend', 'income', 'loan', 'transfer'].includes(c.kind) ? c.kind : 'spend', limit: num(c.limit, 0), slot: Math.round(num(c.slot, 0, SLOTS)),
       parentId: typeof c.parentId === 'string' ? c.parentId : null,
@@ -1157,7 +1197,7 @@ const BudgetLogic = (() => {
     return rows.map((r, i) => r.map((v, j) => (i > 0 && j === 3 ? v : q(v))).join(',')).join('\n');
   }
 
-  return { PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
+  return { monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
     round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, cashflow, budgetStatus, summary,
     nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, cleanMap, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, monthBoundsKey, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, IMPORT_MAX_ROWS, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, superRates, superAge, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, defaultCategories, toCSV };
 })();

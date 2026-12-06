@@ -56,7 +56,7 @@
 
   // ---- State ----
   let state = null;
-  const ui = { switchFold: {}, billMethod: '', txMonth: 'all', txCat: 'all', txSearch: '', txRange: null, superReal: true, summaryMonth: null };
+  const ui = { calMonth: 0, switchFold: {}, billMethod: '', txMonth: 'all', txCat: 'all', txSearch: '', txRange: null, superReal: true, summaryMonth: null };
   let fileHandle = null;                 // FileSystemFileHandle of your data file
   let fileStatus = 'none';               // none | connected | needs-permission | error
   let fileError = null, saving = false, saveQueued = false, saveTimer = null;
@@ -721,6 +721,65 @@
         el('div', { class: 'amt', text: money(u.amount) }), paid);
     })) };
   }
+  // ---- Bills calendar: the 30-day list, or a month grid ----
+  const calKey = (offset) => { const d = L.parseDate(today()); const m = new Date(d.getFullYear(), d.getMonth() + offset, 1); return m.getFullYear() + '-' + String(m.getMonth() + 1).padStart(2, '0'); };
+  function calChip(it) {
+    const cls = 'cal-chip' + (it.kind === 'pay' ? ' pay' : '') + (it.paid ? ' paid' : '') + (it.overdue ? ' overdue' : '');
+    return el('div', { class: cls, title: (it.kind === 'pay' ? 'Pay: ' : '') + it.name + ' · ' + money(it.amount) + (it.paid ? (it.kind === 'pay' ? ' · received' : ' · paid') : it.overdue ? ' · overdue' : '') },
+      it.kind === 'pay' ? el('span', { class: 'dot pay-dot', 'aria-hidden': 'true' }) : catDot(it.categoryId),
+      el('span', { class: 'cal-name', text: (it.paid && it.kind !== 'pay' ? '✓ ' : '') + it.name }), el('span', { class: 'cal-amt', text: money(it.amount, 'whole') }));
+  }
+  function dayDialog(day) {
+    const dlg = $('dlg'); dlg.replaceChildren();
+    const d = L.parseDate(day.date);
+    const rows = day.items.map((it) => {
+      const bill = it.billId && state.bills.find((b) => b.id === it.billId);
+      const status = it.kind === 'pay' ? (it.paid ? 'Pay received' : 'Expected pay') : it.paid ? 'Paid' : it.overdue ? 'Overdue' : relDays(day.date);
+      const method = it.method && L.PAY_METHODS[it.method] && L.PAY_METHODS[it.method].short;
+      const act = [];
+      if (!it.paid && it.kind !== 'pay' && it.first) act.push(btn(it.kind === 'loan' ? 'Record' : 'Mark paid', () => { dlg.close(); it.kind === 'loan' ? payLoan() : payBill(it.billId); }, 'small'));
+      if (bill) act.push(btn('Edit', () => { dlg.close(); billForm(bill); }, 'small ghost'));
+      if (it.kind === 'loan') act.push(btn('Edit', () => { dlg.close(); loanForm(); }, 'small ghost'));
+      return el('div', { class: 'row' },
+        it.kind === 'pay' ? el('span', { class: 'dot pay-dot', 'aria-hidden': 'true' }) : catDot(it.categoryId),
+        el('div', { style: 'min-width:0' }, el('div', { class: 'name', text: it.name }), el('div', { class: 'meta' }, el('span', { class: it.overdue ? 'neg' : '', text: status }), method ? ' · ' + method : '')),
+        el('div', { class: 'amt ' + (it.kind === 'pay' ? 'pos' : ''), text: (it.kind === 'pay' ? '+' : '') + money(it.amount) }), el('span', { class: 'top-actions' }, act));
+    });
+    const out = L.round2(day.items.filter((i) => i.kind !== 'pay').reduce((a, i) => a + i.amount, 0));
+    dlg.append(el('div', { class: 'form' },
+      el('h2', { id: 'dlgTitle', text: d.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' }) }),
+      el('p', { class: 'muted small', text: out ? money(out) + ' going out this day' : 'Nothing going out this day' }),
+      el('div', { class: 'rows' }, rows),
+      el('div', { class: 'form-actions' }, el('span', { class: 'spacer' }), el('button', { type: 'button', class: 'btn', text: 'Close', onclick: () => dlg.close() }))));
+    dlg._requestClose = () => dlg.close();
+    dlg.showModal();
+  }
+  function billsCalendarCard() {
+    const view = state.settings.billView === 'month' ? 'month' : 'list';
+    const toggle = seg([['list', 'List'], ['month', 'Month']], view, (v) => { if (v !== view) commit((st) => { st.settings.billView = v; }, null); }, 'Show bills as');
+    if (view === 'list') return card('Calendar, next 30 days', null, toggle, upcomingRows(0).node);
+    ui.calMonth = Math.max(-12, Math.min(12, ui.calMonth || 0));
+    const cal = L.monthCalendar(state, calKey(ui.calMonth), today());
+    const nav = el('div', { class: 'cal-nav' },
+      el('button', { type: 'button', class: 'btn small ghost', 'aria-label': 'Previous month', text: '‹', disabled: ui.calMonth <= -12, onclick: () => { ui.calMonth--; render(); } }),
+      el('b', { class: 'cal-label', text: cal.label }),
+      el('button', { type: 'button', class: 'btn small ghost', 'aria-label': 'Next month', text: '›', disabled: ui.calMonth >= 12, onclick: () => { ui.calMonth++; render(); } }),
+      ui.calMonth ? btn('This month', () => { ui.calMonth = 0; render(); }, 'small ghost') : null);
+    const head = el('div', { class: 'cal-row cal-head' }, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun', 'Week'].map((h) => el('div', { text: h })));
+    const weeks = cal.weeks.map((w) => el('div', { class: 'cal-row' },
+      w.days.map((day) => {
+        const n = L.parseDate(day.date).getDate(); const shown = day.items.slice(0, 3); const more = day.items.length - shown.length;
+        const cls = 'cal-day' + (day.inMonth ? '' : ' other') + (day.isToday ? ' today' : '') + (day.items.length ? ' has' : '') + (day.items.some((i) => i.overdue) ? ' late' : '');
+        const label = L.parseDate(day.date).toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long' }) + (day.items.length ? ', ' + day.items.length + (day.items.length === 1 ? ' item' : ' items') : '');
+        return el(day.items.length ? 'button' : 'div', day.items.length ? { type: 'button', class: cls, 'aria-label': label, onclick: () => dayDialog(day) } : { class: cls },
+          el('span', { class: 'cal-num', text: n }), shown.map(calChip), more > 0 ? el('span', { class: 'cal-more', text: '+' + more + ' more' }) : null);
+      }),
+      el('div', { class: 'cal-week' }, w.out ? el('span', { class: 'neg', text: '−' + money(w.out, 'whole') }) : el('span', { class: 'muted', text: '—' }), w.in ? el('span', { class: 'pos', text: '+' + money(w.in, 'whole') }) : null)));
+    return card('Calendar', 'Bills ' + money(cal.out, 'whole') + (cal.in ? ' · paydays ' + money(cal.in, 'whole') : '') + ' in ' + cal.label + '. Click a day for details and to mark bills paid.',
+      el('span', { class: 'top-actions' }, nav, toggle),
+      el('div', { class: 'cal' }, head, weeks),
+      el('div', { class: 'cal-key small muted' }, el('span', null, el('span', { class: 'dot pay-dot' }), ' Payday'), el('span', { text: '✓ Paid' }), el('span', { class: 'late-key', text: 'Overdue' })));
+  }
   function widgetBills() {
     const r = upcomingRows(6);
     return card('Upcoming bills', 'Next ' + L.UPCOMING_DAYS + ' days, including loan repayments', btn('Add', () => billForm(), 'small ghost'), r.node,
@@ -865,7 +924,8 @@
       recurringCard(),
       switchPromo(),
       card('All bills', 'Click a bill to edit it', el('span', { class: 'top-actions' }, methodFilter, btn('+ Add bill', () => billForm(), 'primary small')), table),
-      el('div', { class: 'grid' }, card('Calendar, next 30 days', null, null, upcomingRows(0).node), chartCard({ id: 'fixed-bills', title: 'What your bills cost each month', source: 'billsByCategory', type: 'hbar', months: 0 }, { fixed: true })));
+      state.settings.billView === 'month' ? billsCalendarCard() : null,
+      el('div', { class: 'grid' }, state.settings.billView === 'month' ? null : billsCalendarCard(), chartCard({ id: 'fixed-bills', title: 'What your bills cost each month', source: 'billsByCategory', type: 'hbar', months: 0 }, { fixed: true })));
   }
 
   // ---- House photo: read on this computer, shrunk, stored in the data as a JPEG ----
