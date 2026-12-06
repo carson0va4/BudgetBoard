@@ -56,7 +56,7 @@
 
   // ---- State ----
   let state = null;
-  const ui = { calMonth: 0, switchFold: {}, billMethod: '', txMonth: 'all', txCat: 'all', txSearch: '', txRange: null, superReal: true, summaryMonth: null };
+  const ui = { layoutEdit: false, layoutFocus: null, calMonth: 0, switchFold: {}, billMethod: '', txMonth: 'all', txCat: 'all', txSearch: '', txRange: null, superReal: true, summaryMonth: null };
   let fileHandle = null;                 // FileSystemFileHandle of your data file
   let fileStatus = 'none';               // none | connected | needs-permission | error
   let fileError = null, saving = false, saveQueued = false, saveTimer = null;
@@ -850,16 +850,114 @@
   }
 
   // ---- Pages ----
+  // ---- Overview: widgets you can move, resize and hide (layout saved in settings.layouts.overview) ----
+  const WIDTH_NAMES = { 3: 'Quarter', 4: 'Third', 6: 'Half', 8: 'Two thirds', 9: 'Three quarters', 12: 'Full width' };
+  const ROW = 8, GAP = 16, STEP = 40;   // grid row unit, space under each widget, height step
+  let dashObserver = null;
+  function overviewWidgets(s, per) {
+    const pick = seg(Object.entries(L.OVERVIEW_PERIODS).map(([v, o]) => [v, o.label]), per, (v) => { if (v !== per) commit((st) => { st.settings.overviewPeriod = v; }, null); }, 'Show the overview by');
+    const list = [
+      { id: 'summary', name: 'Money in and out', w: 12, build: () => el('div', { class: 'stack' }, el('div', { class: 'period-bar' }, pick, el('span', { class: 'muted small', text: s.rangeLabel })), tiles(s)) },
+      { id: 'bills', name: 'Upcoming bills', w: 6, build: widgetBills },
+      { id: 'loan', name: 'Home loan', w: 6, build: widgetLoan },
+      { id: 'spending', name: 'Spending', w: 6, build: widgetSpending },
+      { id: 'recent', name: 'Recent transactions', w: 6, build: widgetRecent },
+      { id: 'super', name: 'Super', w: 12, build: widgetSuper },
+    ];
+    for (const c of state.charts) list.push({ id: 'chart:' + c.id, name: chartTitle(c), w: 6, build: () => chartCard(c) });
+    return list;
+  }
+  // Saved order and sizes, with any widget the layout doesn't know yet (a new chart) added at the end.
+  function layoutFor(page, widgets) {
+    const saved = (state.settings.layouts && state.settings.layouts[page]) || []; const ids = new Set(widgets.map((w) => w.id));
+    const out = saved.filter((x) => ids.has(x.id)).map((x) => Object.assign({}, x));
+    for (const w of widgets) if (!out.some((x) => x.id === w.id)) out.push({ id: w.id, w: w.w, h: 0, hidden: false });
+    return out;
+  }
+  const saveLayout = (page, entries, msg) => commit((st) => { st.settings.layouts = st.settings.layouts || {}; st.settings.layouts[page] = entries.map((x) => ({ id: x.id, w: x.w, h: x.h, hidden: !!x.hidden })); }, msg || null);
+  const snapWidth = (cols) => L.LAYOUT_WIDTHS.reduce((a, b) => (Math.abs(b - cols) < Math.abs(a - cols) ? b : a));
+  function sizeItem(item) {
+    const h = Number(item.dataset.h) || 0; const child = item.firstElementChild; if (!child) return;
+    if (h) { const top = parseFloat(getComputedStyle(item).paddingTop) || 0; child.style.height = (h * STEP - GAP) + 'px'; item.style.gridRowEnd = 'span ' + Math.ceil((h * STEP + top) / ROW); }
+    else { child.style.height = ''; const top = parseFloat(getComputedStyle(item).paddingTop) || 0; item.style.gridRowEnd = 'span ' + Math.max(1, Math.ceil((child.getBoundingClientRect().height + GAP + top) / ROW)); }
+  }
   function pageOverview() {
     const per = state.settings.overviewPeriod || 'month';
     const s = L.summary(state, today(), per);
-    const pick = seg(Object.entries(L.OVERVIEW_PERIODS).map(([v, o]) => [v, o.label]), per, (v) => { if (v !== per) commit((st) => { st.settings.overviewPeriod = v; }, null); }, 'Show the overview by');
-    return el('div', { class: 'stack' },
-      el('div', { class: 'period-bar' }, pick, el('span', { class: 'muted small', text: s.rangeLabel })),
-      tiles(s),
-      el('div', { class: 'grid' }, widgetBills(), widgetLoan(), widgetSpending(), widgetRecent(), widgetSuper()),
-      el('div', { class: 'section-head' }, el('div', null, el('h2', { text: 'Your charts' }), el('p', { class: 'muted small', text: 'Build any chart from your ledger. Use Edit on a chart to change or remove it.' })), btn('+ Add chart', () => chartForm(), 'primary')),
-      state.charts.length ? el('div', { class: 'charts' }, state.charts.map((c) => chartCard(c))) : el('div', { class: 'card' }, el('div', { class: 'empty' }, el('p', { text: 'No charts yet.' }), btn('Add a chart', () => chartForm(), 'primary'))));
+    const widgets = overviewWidgets(s, per); const byId = new Map(widgets.map((w) => [w.id, w]));
+    const layout = layoutFor('overview', widgets); const editing = !!ui.layoutEdit;
+    const commitOrder = (grid) => { const order = [...grid.querySelectorAll('.dash-item')].map((n) => n.dataset.id); const next = order.map((id) => layout.find((x) => x.id === id)).concat(layout.filter((x) => x.hidden)); saveLayout('overview', next); };
+    const grid = el('div', { class: 'dash' + (editing ? ' editing' : '') });
+    for (const entry of layout) {
+      if (entry.hidden) continue; const w = byId.get(entry.id);
+      const item = el('div', { class: 'dash-item' + (entry.h ? ' fixed' : ''), 'data-id': entry.id, 'data-h': String(entry.h), style: 'grid-column: span ' + entry.w });
+      item.append(w.build());
+      if (editing) {
+        const handle = el('button', { type: 'button', class: 'dash-handle', 'aria-label': 'Move ' + w.name + ' (arrow keys move it)', title: 'Drag to move', text: '⠿' });
+        const sizer = el('button', { type: 'button', class: 'dash-resize', 'aria-label': 'Resize ' + w.name + ' (left/right: width, up/down: height)', title: 'Drag to resize · double-click to fit the content' });
+        const badge = el('span', { class: 'dash-size', text: WIDTH_NAMES[entry.w] + (entry.h ? ' · ' + entry.h * STEP + 'px' : ' · fits content') });
+        const hide = el('button', { type: 'button', class: 'dash-hide', 'aria-label': 'Hide ' + w.name, title: 'Hide', text: '×', onclick: () => { entry.hidden = true; saveLayout('overview', layout); } });
+        item.append(el('div', { class: 'dash-tools' }, handle, el('span', { class: 'dash-name', text: w.name }), badge, hide), sizer);
+        // Move: drag the handle; the widget jumps to the slot under the pointer.
+        handle.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0) return; e.preventDefault(); handle.setPointerCapture(e.pointerId); item.classList.add('dragging'); let moved = false;
+          const move = (ev) => {
+            let best = null, bestD = Infinity;
+            for (const o of grid.querySelectorAll('.dash-item')) { if (o === item) continue; const r = o.getBoundingClientRect(); const inside = ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom; const d = inside ? -1 : Math.hypot(ev.clientX - (r.left + r.width / 2), ev.clientY - (r.top + r.height / 2)); if (d < bestD) { bestD = d; best = { o, r, inside }; } }
+            if (!best || !best.inside) return;
+            const before = ev.clientX < best.r.left + best.r.width / 2;
+            const ref = before ? best.o : best.o.nextSibling; if (ref === item || (ref && ref.previousSibling === item && !before)) return;
+            grid.insertBefore(item, ref); moved = true; grid.querySelectorAll('.dash-item').forEach(sizeItem);
+          };
+          const up = () => { handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up); item.classList.remove('dragging'); if (moved) commitOrder(grid); };
+          handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
+        });
+        handle.addEventListener('keydown', (e) => {
+          const step = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : 0; if (!step) return;
+          e.preventDefault(); const vis = layout.filter((x) => !x.hidden); const i = vis.indexOf(entry); const j = i + step; if (j < 0 || j >= vis.length) return;
+          [vis[i], vis[j]] = [vis[j], vis[i]]; ui.layoutFocus = entry.id; saveLayout('overview', vis.concat(layout.filter((x) => x.hidden)));
+        });
+        // Resize: drag the corner; width snaps to quarters, thirds and halves, height to 40px steps.
+        sizer.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0) return; e.preventDefault(); sizer.setPointerCapture(e.pointerId); item.classList.add('resizing');
+          const g = grid.getBoundingClientRect(); const col = (g.width - 11 * GAP) / 12; const start = item.getBoundingClientRect(); const startH = item.firstElementChild.getBoundingClientRect().height;
+          let w = entry.w, h = entry.h;
+          const move = (ev) => {
+            const px = start.width + (ev.clientX - e.clientX); w = snapWidth((px + GAP) / (col + GAP));
+            if (Math.abs(ev.clientY - e.clientY) > 8 || entry.h) h = Math.max(3, Math.min(30, Math.round((startH + GAP + (ev.clientY - e.clientY)) / STEP)));
+            item.style.gridColumn = 'span ' + w; item.dataset.h = String(h); item.classList.toggle('fixed', !!h); sizeItem(item);
+            badge.textContent = WIDTH_NAMES[w] + (h ? ' · ' + h * STEP + 'px' : ' · fits content');
+          };
+          const up = () => { sizer.removeEventListener('pointermove', move); sizer.removeEventListener('pointerup', up); sizer.removeEventListener('pointercancel', up); item.classList.remove('resizing'); if (w !== entry.w || h !== entry.h) { entry.w = w; entry.h = h; saveLayout('overview', layout); } };
+          sizer.addEventListener('pointermove', move); sizer.addEventListener('pointerup', up); sizer.addEventListener('pointercancel', up);
+        });
+        sizer.addEventListener('dblclick', () => { if (entry.h) { entry.h = 0; saveLayout('overview', layout); } });
+        sizer.addEventListener('keydown', (e) => {
+          const ws = L.LAYOUT_WIDTHS; const i = ws.indexOf(entry.w); let changed = true;
+          if (e.key === 'ArrowLeft' && i > 0) entry.w = ws[i - 1]; else if (e.key === 'ArrowRight' && i < ws.length - 1) entry.w = ws[i + 1];
+          else if (e.key === 'ArrowDown') entry.h = Math.min(30, (entry.h || Math.round((item.firstElementChild.getBoundingClientRect().height + GAP) / STEP)) + 1);
+          else if (e.key === 'ArrowUp') entry.h = entry.h ? (entry.h <= 3 ? 0 : entry.h - 1) : 0; else changed = false;
+          if (changed) { e.preventDefault(); ui.layoutFocus = entry.id + ':size'; saveLayout('overview', layout); }
+        });
+      }
+      grid.append(item);
+    }
+    const hidden = layout.filter((x) => x.hidden);
+    const bar = editing
+      ? el('div', { class: 'dash-bar editing' },
+        el('div', { class: 'dash-help' }, el('b', { text: 'Customising the Overview. ' }), el('span', { class: 'muted', text: 'Drag ⠿ to move a widget, drag its bottom-right corner to resize it (double-click the corner to fit its content), × to hide it.' })),
+        hidden.length ? el('div', { class: 'dash-hidden' }, el('span', { class: 'muted small', text: 'Hidden:' }), hidden.map((x) => btn('+ ' + byId.get(x.id).name, () => { x.hidden = false; const rest = layout.filter((y) => y !== x); saveLayout('overview', rest.filter((y) => !y.hidden).concat([x], rest.filter((y) => y.hidden))); }, 'small'))) : null,
+        el('div', { class: 'top-actions' }, btn('+ Add chart', () => chartForm(), 'small'), btn('Reset layout', () => saveLayout('overview', [], 'Layout reset to the default'), 'small ghost'), btn('Done', () => { ui.layoutEdit = false; render(); }, 'small primary')))
+      : el('div', { class: 'dash-bar' }, el('span', { class: 'spacer' }), btn('+ Add chart', () => chartForm(), 'small ghost'), btn('Customise', () => { ui.layoutEdit = true; render(); }, 'small ghost'));
+    // Widgets that fit their content take as many grid rows as they need, and follow it when it changes (charts draw late).
+    if (dashObserver) dashObserver.disconnect();
+    dashObserver = typeof ResizeObserver === 'function' ? new ResizeObserver((list) => { for (const e of list) { const it = e.target.parentElement; if (it && it.classList.contains('dash-item') && !Number(it.dataset.h)) sizeItem(it); } }) : null;
+    requestAnimationFrame(() => {
+      for (const it of grid.querySelectorAll('.dash-item')) { sizeItem(it); if (dashObserver) dashObserver.observe(it.firstElementChild); }
+      if (ui.layoutFocus) { const [id, part] = ui.layoutFocus.split(/:(?=size$)/); const it = [...grid.querySelectorAll('.dash-item')].find((n) => n.dataset.id === id); const b = it && it.querySelector(part ? '.dash-resize' : '.dash-handle'); if (b) b.focus(); ui.layoutFocus = null; }
+    });
+    return el('div', { class: 'stack' }, bar, grid,
+      !layout.some((x) => x.id.startsWith('chart:')) ? el('div', { class: 'card' }, el('div', { class: 'empty' }, el('p', { text: 'No charts yet.' }), btn('Add a chart', () => chartForm(), 'primary'))) : null);
   }
 
   function filteredTx() {

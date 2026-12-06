@@ -8,6 +8,23 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-07
+
+### Added
+- Overview: **Customise** lets you arrange the page.
+  - Drag a widget by its ⠿ handle to move it.
+  - Drag its bottom-right corner to resize it. Width snaps to a quarter, third, half, two thirds, three quarters or full width; height snaps to 40px steps, and the content scrolls if it doesn't fit.
+  - Double-click the corner to go back to fitting the content.
+  - Hide a widget with ×, and add it back from the Hidden list.
+  - **Reset layout** returns to the default.
+  - The handle and corner also work from the keyboard (arrow keys).
+  - The layout is saved with your data.
+- Each of your charts is now its own widget, so charts can sit among the other cards. New charts are added at the end. **+ Add chart** is at the top of the Overview.
+
+### Changed
+- The Week / Fortnight / Month / Year switch and the four figures are one widget, "Money in and out", which you can move, resize or hide like the others.
+- On narrow windows widgets stack in one column whatever their saved width.
+
 ## [0.19.0] - 2026-12-07
 
 ### Added
@@ -210,6 +227,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.20.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.20.0
 [0.19.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.19.0
 [0.18.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.18.0
 [0.17.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.17.0

@@ -20,7 +20,7 @@ It needs the Microsoft Edge WebView2 Runtime, which comes with Windows 11 and al
 
 ## What it does
 
-- **Overview:** money in and out for this week, fortnight, month or year (your choice, remembered), what's due in the next 14 days, and widgets for upcoming bills, the home loan, spending against budgets, recent transactions and super.
+- **Overview:** widgets you can drag, resize (snapping to a grid) and hide with Customise; money in and out for this week, fortnight, month or year (your choice, remembered), what's due in the next 14 days, and widgets for upcoming bills, the home loan, spending against budgets, recent transactions and super.
 - **Transactions:** filter, search, edit, export as CSV, and **import from your bank's CSV**. Every row is sorted into a category automatically for you to check before saving. Payments that match a bill or loan repayment can mark it paid, and transfers between your own accounts are spotted and left out of spending. Your changes become rules for next time, and each bank's column layout is remembered.
 - **Bills:** regular payments with due dates. Marking one paid records the transaction and moves the due date on. Repeating payments that aren't bills yet are suggested, with one click to add them.
 - **Home loan:** a photo of your home, the balance and payoff date, an extra-repayment slider showing time and interest saved, and repayment history.

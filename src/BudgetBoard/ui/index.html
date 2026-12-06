@@ -309,6 +309,29 @@ button.cal-day:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .cal-key .dot { margin-right: 4px; }
 .late-key { padding: 0 6px; border-radius: 4px; box-shadow: inset 0 0 0 2px var(--bad); }
 @media (max-width: 900px) { .cal-chip .cal-name { display: none; } .cal-chip .cal-amt { grid-column: 2; grid-row: 1; } .cal-row { grid-template-columns: repeat(7, minmax(0, 1fr)) 70px; } .cal-day { min-height: 76px; } }
+.dash { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 16px; row-gap: 0; grid-auto-rows: 8px; }
+.dash-item { position: relative; min-width: 0; padding-bottom: 16px; box-sizing: border-box; }
+.dash-item > :first-child { box-sizing: border-box; }
+.dash-item.fixed > .card { overflow: auto; display: flex; flex-direction: column; }
+.dash-item.fixed > .card .chart-box { flex: 1; height: auto; min-height: 100px; }
+.dash-item.fixed > .stack { overflow: auto; }
+.dash-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dash-bar.editing { padding: 12px 14px; border: 1px dashed var(--accent); border-radius: 12px; background: var(--surface); justify-content: space-between; }
+.dash-help { flex: 1 1 360px; font-size: 14px; }
+.dash-hidden { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.dash.editing .dash-item > :first-child { pointer-events: none; user-select: none; outline: 2px dashed var(--ink-4); outline-offset: -2px; border-radius: 14px; }
+.dash.editing .dash-item.dragging > :first-child, .dash.editing .dash-item.resizing > :first-child { outline-color: var(--accent); box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+.dash.editing .dash-item { padding-top: 44px; }
+.dash-tools { position: absolute; top: 2px; left: 0; right: 0; display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); z-index: 2; font-size: 13px; }
+.dash-name { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dash-size { color: var(--ink-3); font-size: 12px; white-space: nowrap; }
+.dash-handle, .dash-hide { border: 0; background: transparent; color: var(--ink-2); font-size: 18px; line-height: 1; padding: 2px 6px; border-radius: 6px; }
+.dash-handle { cursor: grab; touch-action: none; } .dash-item.dragging .dash-handle { cursor: grabbing; }
+.dash-handle:hover, .dash-hide:hover { background: var(--line); }
+.dash-handle:focus-visible, .dash-hide:focus-visible, .dash-resize:focus-visible { outline: 2px solid var(--accent); }
+.dash-resize { position: absolute; right: 4px; bottom: 20px; width: 22px; height: 22px; border: 0; padding: 0; border-radius: 6px; cursor: nwse-resize; touch-action: none; z-index: 2;
+  background: linear-gradient(135deg, transparent 50%, var(--accent) 50%, var(--accent) 60%, transparent 60%, transparent 70%, var(--accent) 70%, var(--accent) 80%, transparent 80%); }
+@media (max-width: 900px) { .dash-item { grid-column: 1 / -1 !important; } }
 .period-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .chip-filter { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 12px; border-radius: 999px; background: var(--accent-soft, rgba(20,160,150,.14)); border: 1px solid var(--accent); font-size: 13px; }
 .chip-x { border: 0; background: transparent; color: inherit; font-size: 16px; line-height: 1; padding: 2px 6px; border-radius: 999px; cursor: pointer; }
@@ -1476,6 +1499,18 @@ const BudgetLogic = (() => {
   // A house photo is only ever a JPEG, PNG or WebP image as a data: URL, so nothing else can sneak in through it.
   const validPhoto = (v) => typeof v === 'string' && v.length <= PHOTO_MAX_CHARS && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(v);
   const idOk = (v) => /^[A-Za-z0-9_-]{1,40}$/.test(String(v));
+  // Dashboard layouts: per page, widgets in order with a width in twelfths (3, 4, 6, 8, 9 or 12),
+  // a height in 40px steps (0 = fit the content) and whether it's hidden.
+  const LAYOUT_WIDTHS = [3, 4, 6, 8, 9, 12];
+  function normaliseLayouts(l) {
+    const out = {}; if (!l || typeof l !== 'object') return out;
+    for (const page of ['overview']) {
+      if (!Array.isArray(l[page])) continue; const seen = new Set();
+      out[page] = l[page].filter((x) => x && typeof x.id === 'string' && /^[a-z]+(:[A-Za-z0-9_-]{1,40})?$/.test(x.id) && !seen.has(x.id) && seen.add(x.id)).slice(0, 60)
+        .map((x) => ({ id: x.id, w: LAYOUT_WIDTHS.includes(x.w) ? x.w : 6, h: Number.isInteger(x.h) && x.h >= 3 && x.h <= 30 ? x.h : 0, hidden: !!x.hidden }));
+    }
+    return out;
+  }
   function normaliseSwitch(sw, profiles) {
     if (!sw || typeof sw !== 'object' || !parseDate(sw.started)) return null;
     const txt = (v, n) => String(v == null ? '' : v).slice(0, n);
@@ -1498,7 +1533,7 @@ const BudgetLogic = (() => {
   function normaliseState(o) {
     if (!o || typeof o !== 'object') throw new Error('That file isn’t a Budget Board backup.');
     const s = o.settings || {};
-    const settings = { currency: /^[A-Z]{3}$/.test(s.currency) ? s.currency : 'AUD', monthlyIncome: num(s.monthlyIncome, 0), overviewPeriod: OVERVIEW_PERIODS[s.overviewPeriod] ? s.overviewPeriod : 'month', billView: s.billView === 'month' ? 'month' : 'list' };
+    const settings = { currency: /^[A-Z]{3}$/.test(s.currency) ? s.currency : 'AUD', monthlyIncome: num(s.monthlyIncome, 0), overviewPeriod: OVERVIEW_PERIODS[s.overviewPeriod] ? s.overviewPeriod : 'month', billView: s.billView === 'month' ? 'month' : 'list', layouts: normaliseLayouts(s.layouts) };
     const categories = (Array.isArray(o.categories) ? o.categories : []).filter((c) => c && idOk(c.id)).slice(0, 60).map((c) => ({
       id: c.id, name: str(c.name, 40) || 'Unnamed', kind: ['spend', 'income', 'loan', 'transfer'].includes(c.kind) ? c.kind : 'spend', limit: num(c.limit, 0), slot: Math.round(num(c.slot, 0, SLOTS)),
       parentId: typeof c.parentId === 'string' ? c.parentId : null,
@@ -1646,7 +1681,7 @@ const BudgetLogic = (() => {
     return rows.map((r, i) => r.map((v, j) => (i > 0 && j === 3 ? v : q(v))).join(',')).join('\n');
   }
 
-  return { monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
+  return { LAYOUT_WIDTHS, normaliseLayouts, monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
     round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, cashflow, budgetStatus, summary,
     nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, cleanMap, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, monthBoundsKey, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, IMPORT_MAX_ROWS, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, superRates, superAge, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, defaultCategories, toCSV };
 })();
@@ -1658,7 +1693,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
 (() => {
   'use strict';
   const L = BudgetLogic;
-  const APP_VERSION = '0.19.0';  // filled in from Directory.Build.props by ui/build.py
+  const APP_VERSION = '0.20.0';  // filled in from Directory.Build.props by ui/build.py
 
   // ---- Tweakable constants ----
   const TEAL = '#0e7f81';               // default accent (custom accent overrides it)
@@ -1712,7 +1747,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
 
   // ---- State ----
   let state = null;
-  const ui = { calMonth: 0, switchFold: {}, billMethod: '', txMonth: 'all', txCat: 'all', txSearch: '', txRange: null, superReal: true, summaryMonth: null };
+  const ui = { layoutEdit: false, layoutFocus: null, calMonth: 0, switchFold: {}, billMethod: '', txMonth: 'all', txCat: 'all', txSearch: '', txRange: null, superReal: true, summaryMonth: null };
   let fileHandle = null;                 // FileSystemFileHandle of your data file
   let fileStatus = 'none';               // none | connected | needs-permission | error
   let fileError = null, saving = false, saveQueued = false, saveTimer = null;
@@ -2506,16 +2541,114 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
   }
 
   // ---- Pages ----
+  // ---- Overview: widgets you can move, resize and hide (layout saved in settings.layouts.overview) ----
+  const WIDTH_NAMES = { 3: 'Quarter', 4: 'Third', 6: 'Half', 8: 'Two thirds', 9: 'Three quarters', 12: 'Full width' };
+  const ROW = 8, GAP = 16, STEP = 40;   // grid row unit, space under each widget, height step
+  let dashObserver = null;
+  function overviewWidgets(s, per) {
+    const pick = seg(Object.entries(L.OVERVIEW_PERIODS).map(([v, o]) => [v, o.label]), per, (v) => { if (v !== per) commit((st) => { st.settings.overviewPeriod = v; }, null); }, 'Show the overview by');
+    const list = [
+      { id: 'summary', name: 'Money in and out', w: 12, build: () => el('div', { class: 'stack' }, el('div', { class: 'period-bar' }, pick, el('span', { class: 'muted small', text: s.rangeLabel })), tiles(s)) },
+      { id: 'bills', name: 'Upcoming bills', w: 6, build: widgetBills },
+      { id: 'loan', name: 'Home loan', w: 6, build: widgetLoan },
+      { id: 'spending', name: 'Spending', w: 6, build: widgetSpending },
+      { id: 'recent', name: 'Recent transactions', w: 6, build: widgetRecent },
+      { id: 'super', name: 'Super', w: 12, build: widgetSuper },
+    ];
+    for (const c of state.charts) list.push({ id: 'chart:' + c.id, name: chartTitle(c), w: 6, build: () => chartCard(c) });
+    return list;
+  }
+  // Saved order and sizes, with any widget the layout doesn't know yet (a new chart) added at the end.
+  function layoutFor(page, widgets) {
+    const saved = (state.settings.layouts && state.settings.layouts[page]) || []; const ids = new Set(widgets.map((w) => w.id));
+    const out = saved.filter((x) => ids.has(x.id)).map((x) => Object.assign({}, x));
+    for (const w of widgets) if (!out.some((x) => x.id === w.id)) out.push({ id: w.id, w: w.w, h: 0, hidden: false });
+    return out;
+  }
+  const saveLayout = (page, entries, msg) => commit((st) => { st.settings.layouts = st.settings.layouts || {}; st.settings.layouts[page] = entries.map((x) => ({ id: x.id, w: x.w, h: x.h, hidden: !!x.hidden })); }, msg || null);
+  const snapWidth = (cols) => L.LAYOUT_WIDTHS.reduce((a, b) => (Math.abs(b - cols) < Math.abs(a - cols) ? b : a));
+  function sizeItem(item) {
+    const h = Number(item.dataset.h) || 0; const child = item.firstElementChild; if (!child) return;
+    if (h) { const top = parseFloat(getComputedStyle(item).paddingTop) || 0; child.style.height = (h * STEP - GAP) + 'px'; item.style.gridRowEnd = 'span ' + Math.ceil((h * STEP + top) / ROW); }
+    else { child.style.height = ''; const top = parseFloat(getComputedStyle(item).paddingTop) || 0; item.style.gridRowEnd = 'span ' + Math.max(1, Math.ceil((child.getBoundingClientRect().height + GAP + top) / ROW)); }
+  }
   function pageOverview() {
     const per = state.settings.overviewPeriod || 'month';
     const s = L.summary(state, today(), per);
-    const pick = seg(Object.entries(L.OVERVIEW_PERIODS).map(([v, o]) => [v, o.label]), per, (v) => { if (v !== per) commit((st) => { st.settings.overviewPeriod = v; }, null); }, 'Show the overview by');
-    return el('div', { class: 'stack' },
-      el('div', { class: 'period-bar' }, pick, el('span', { class: 'muted small', text: s.rangeLabel })),
-      tiles(s),
-      el('div', { class: 'grid' }, widgetBills(), widgetLoan(), widgetSpending(), widgetRecent(), widgetSuper()),
-      el('div', { class: 'section-head' }, el('div', null, el('h2', { text: 'Your charts' }), el('p', { class: 'muted small', text: 'Build any chart from your ledger. Use Edit on a chart to change or remove it.' })), btn('+ Add chart', () => chartForm(), 'primary')),
-      state.charts.length ? el('div', { class: 'charts' }, state.charts.map((c) => chartCard(c))) : el('div', { class: 'card' }, el('div', { class: 'empty' }, el('p', { text: 'No charts yet.' }), btn('Add a chart', () => chartForm(), 'primary'))));
+    const widgets = overviewWidgets(s, per); const byId = new Map(widgets.map((w) => [w.id, w]));
+    const layout = layoutFor('overview', widgets); const editing = !!ui.layoutEdit;
+    const commitOrder = (grid) => { const order = [...grid.querySelectorAll('.dash-item')].map((n) => n.dataset.id); const next = order.map((id) => layout.find((x) => x.id === id)).concat(layout.filter((x) => x.hidden)); saveLayout('overview', next); };
+    const grid = el('div', { class: 'dash' + (editing ? ' editing' : '') });
+    for (const entry of layout) {
+      if (entry.hidden) continue; const w = byId.get(entry.id);
+      const item = el('div', { class: 'dash-item' + (entry.h ? ' fixed' : ''), 'data-id': entry.id, 'data-h': String(entry.h), style: 'grid-column: span ' + entry.w });
+      item.append(w.build());
+      if (editing) {
+        const handle = el('button', { type: 'button', class: 'dash-handle', 'aria-label': 'Move ' + w.name + ' (arrow keys move it)', title: 'Drag to move', text: '⠿' });
+        const sizer = el('button', { type: 'button', class: 'dash-resize', 'aria-label': 'Resize ' + w.name + ' (left/right: width, up/down: height)', title: 'Drag to resize · double-click to fit the content' });
+        const badge = el('span', { class: 'dash-size', text: WIDTH_NAMES[entry.w] + (entry.h ? ' · ' + entry.h * STEP + 'px' : ' · fits content') });
+        const hide = el('button', { type: 'button', class: 'dash-hide', 'aria-label': 'Hide ' + w.name, title: 'Hide', text: '×', onclick: () => { entry.hidden = true; saveLayout('overview', layout); } });
+        item.append(el('div', { class: 'dash-tools' }, handle, el('span', { class: 'dash-name', text: w.name }), badge, hide), sizer);
+        // Move: drag the handle; the widget jumps to the slot under the pointer.
+        handle.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0) return; e.preventDefault(); handle.setPointerCapture(e.pointerId); item.classList.add('dragging'); let moved = false;
+          const move = (ev) => {
+            let best = null, bestD = Infinity;
+            for (const o of grid.querySelectorAll('.dash-item')) { if (o === item) continue; const r = o.getBoundingClientRect(); const inside = ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom; const d = inside ? -1 : Math.hypot(ev.clientX - (r.left + r.width / 2), ev.clientY - (r.top + r.height / 2)); if (d < bestD) { bestD = d; best = { o, r, inside }; } }
+            if (!best || !best.inside) return;
+            const before = ev.clientX < best.r.left + best.r.width / 2;
+            const ref = before ? best.o : best.o.nextSibling; if (ref === item || (ref && ref.previousSibling === item && !before)) return;
+            grid.insertBefore(item, ref); moved = true; grid.querySelectorAll('.dash-item').forEach(sizeItem);
+          };
+          const up = () => { handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up); item.classList.remove('dragging'); if (moved) commitOrder(grid); };
+          handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
+        });
+        handle.addEventListener('keydown', (e) => {
+          const step = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : 0; if (!step) return;
+          e.preventDefault(); const vis = layout.filter((x) => !x.hidden); const i = vis.indexOf(entry); const j = i + step; if (j < 0 || j >= vis.length) return;
+          [vis[i], vis[j]] = [vis[j], vis[i]]; ui.layoutFocus = entry.id; saveLayout('overview', vis.concat(layout.filter((x) => x.hidden)));
+        });
+        // Resize: drag the corner; width snaps to quarters, thirds and halves, height to 40px steps.
+        sizer.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0) return; e.preventDefault(); sizer.setPointerCapture(e.pointerId); item.classList.add('resizing');
+          const g = grid.getBoundingClientRect(); const col = (g.width - 11 * GAP) / 12; const start = item.getBoundingClientRect(); const startH = item.firstElementChild.getBoundingClientRect().height;
+          let w = entry.w, h = entry.h;
+          const move = (ev) => {
+            const px = start.width + (ev.clientX - e.clientX); w = snapWidth((px + GAP) / (col + GAP));
+            if (Math.abs(ev.clientY - e.clientY) > 8 || entry.h) h = Math.max(3, Math.min(30, Math.round((startH + GAP + (ev.clientY - e.clientY)) / STEP)));
+            item.style.gridColumn = 'span ' + w; item.dataset.h = String(h); item.classList.toggle('fixed', !!h); sizeItem(item);
+            badge.textContent = WIDTH_NAMES[w] + (h ? ' · ' + h * STEP + 'px' : ' · fits content');
+          };
+          const up = () => { sizer.removeEventListener('pointermove', move); sizer.removeEventListener('pointerup', up); sizer.removeEventListener('pointercancel', up); item.classList.remove('resizing'); if (w !== entry.w || h !== entry.h) { entry.w = w; entry.h = h; saveLayout('overview', layout); } };
+          sizer.addEventListener('pointermove', move); sizer.addEventListener('pointerup', up); sizer.addEventListener('pointercancel', up);
+        });
+        sizer.addEventListener('dblclick', () => { if (entry.h) { entry.h = 0; saveLayout('overview', layout); } });
+        sizer.addEventListener('keydown', (e) => {
+          const ws = L.LAYOUT_WIDTHS; const i = ws.indexOf(entry.w); let changed = true;
+          if (e.key === 'ArrowLeft' && i > 0) entry.w = ws[i - 1]; else if (e.key === 'ArrowRight' && i < ws.length - 1) entry.w = ws[i + 1];
+          else if (e.key === 'ArrowDown') entry.h = Math.min(30, (entry.h || Math.round((item.firstElementChild.getBoundingClientRect().height + GAP) / STEP)) + 1);
+          else if (e.key === 'ArrowUp') entry.h = entry.h ? (entry.h <= 3 ? 0 : entry.h - 1) : 0; else changed = false;
+          if (changed) { e.preventDefault(); ui.layoutFocus = entry.id + ':size'; saveLayout('overview', layout); }
+        });
+      }
+      grid.append(item);
+    }
+    const hidden = layout.filter((x) => x.hidden);
+    const bar = editing
+      ? el('div', { class: 'dash-bar editing' },
+        el('div', { class: 'dash-help' }, el('b', { text: 'Customising the Overview. ' }), el('span', { class: 'muted', text: 'Drag ⠿ to move a widget, drag its bottom-right corner to resize it (double-click the corner to fit its content), × to hide it.' })),
+        hidden.length ? el('div', { class: 'dash-hidden' }, el('span', { class: 'muted small', text: 'Hidden:' }), hidden.map((x) => btn('+ ' + byId.get(x.id).name, () => { x.hidden = false; const rest = layout.filter((y) => y !== x); saveLayout('overview', rest.filter((y) => !y.hidden).concat([x], rest.filter((y) => y.hidden))); }, 'small'))) : null,
+        el('div', { class: 'top-actions' }, btn('+ Add chart', () => chartForm(), 'small'), btn('Reset layout', () => saveLayout('overview', [], 'Layout reset to the default'), 'small ghost'), btn('Done', () => { ui.layoutEdit = false; render(); }, 'small primary')))
+      : el('div', { class: 'dash-bar' }, el('span', { class: 'spacer' }), btn('+ Add chart', () => chartForm(), 'small ghost'), btn('Customise', () => { ui.layoutEdit = true; render(); }, 'small ghost'));
+    // Widgets that fit their content take as many grid rows as they need, and follow it when it changes (charts draw late).
+    if (dashObserver) dashObserver.disconnect();
+    dashObserver = typeof ResizeObserver === 'function' ? new ResizeObserver((list) => { for (const e of list) { const it = e.target.parentElement; if (it && it.classList.contains('dash-item') && !Number(it.dataset.h)) sizeItem(it); } }) : null;
+    requestAnimationFrame(() => {
+      for (const it of grid.querySelectorAll('.dash-item')) { sizeItem(it); if (dashObserver) dashObserver.observe(it.firstElementChild); }
+      if (ui.layoutFocus) { const [id, part] = ui.layoutFocus.split(/:(?=size$)/); const it = [...grid.querySelectorAll('.dash-item')].find((n) => n.dataset.id === id); const b = it && it.querySelector(part ? '.dash-resize' : '.dash-handle'); if (b) b.focus(); ui.layoutFocus = null; }
+    });
+    return el('div', { class: 'stack' }, bar, grid,
+      !layout.some((x) => x.id.startsWith('chart:')) ? el('div', { class: 'card' }, el('div', { class: 'empty' }, el('p', { text: 'No charts yet.' }), btn('Add a chart', () => chartForm(), 'primary'))) : null);
   }
 
   function filteredTx() {

@@ -396,3 +396,10 @@ test('bills month calendar: weeks, paid and due bills, paydays and totals', () =
   assert.equal(L.normaliseState({ settings: { billView: 'month' } }).settings.billView, 'month');
   assert.equal(L.normaliseState({ settings: { billView: 'x' } }).settings.billView, 'list');
 });
+
+test('dashboard layouts are cleaned when loaded', () => {
+  const l = L.normaliseLayouts({ overview: [{ id: 'bills', w: 12, h: 10 }, { id: 'bills', w: 3 }, { id: 'chart:c1', w: 5, h: 2, hidden: 1 }, { id: 'BAD id', w: 6 }, { id: 'loan', w: 4, h: 99 }], other: [{ id: 'x' }] });
+  assert.deepEqual(l, { overview: [{ id: 'bills', w: 12, h: 10, hidden: false }, { id: 'chart:c1', w: 6, h: 0, hidden: true }, { id: 'loan', w: 4, h: 0, hidden: false }] });
+  assert.deepEqual(L.normaliseState({}).settings.layouts, {});
+  assert.deepEqual(L.normaliseState({ settings: { layouts: l } }).settings.layouts, l);
+});

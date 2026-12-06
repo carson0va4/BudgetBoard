@@ -1027,6 +1027,18 @@ const BudgetLogic = (() => {
   // A house photo is only ever a JPEG, PNG or WebP image as a data: URL, so nothing else can sneak in through it.
   const validPhoto = (v) => typeof v === 'string' && v.length <= PHOTO_MAX_CHARS && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(v);
   const idOk = (v) => /^[A-Za-z0-9_-]{1,40}$/.test(String(v));
+  // Dashboard layouts: per page, widgets in order with a width in twelfths (3, 4, 6, 8, 9 or 12),
+  // a height in 40px steps (0 = fit the content) and whether it's hidden.
+  const LAYOUT_WIDTHS = [3, 4, 6, 8, 9, 12];
+  function normaliseLayouts(l) {
+    const out = {}; if (!l || typeof l !== 'object') return out;
+    for (const page of ['overview']) {
+      if (!Array.isArray(l[page])) continue; const seen = new Set();
+      out[page] = l[page].filter((x) => x && typeof x.id === 'string' && /^[a-z]+(:[A-Za-z0-9_-]{1,40})?$/.test(x.id) && !seen.has(x.id) && seen.add(x.id)).slice(0, 60)
+        .map((x) => ({ id: x.id, w: LAYOUT_WIDTHS.includes(x.w) ? x.w : 6, h: Number.isInteger(x.h) && x.h >= 3 && x.h <= 30 ? x.h : 0, hidden: !!x.hidden }));
+    }
+    return out;
+  }
   function normaliseSwitch(sw, profiles) {
     if (!sw || typeof sw !== 'object' || !parseDate(sw.started)) return null;
     const txt = (v, n) => String(v == null ? '' : v).slice(0, n);
@@ -1049,7 +1061,7 @@ const BudgetLogic = (() => {
   function normaliseState(o) {
     if (!o || typeof o !== 'object') throw new Error('That file isn’t a Budget Board backup.');
     const s = o.settings || {};
-    const settings = { currency: /^[A-Z]{3}$/.test(s.currency) ? s.currency : 'AUD', monthlyIncome: num(s.monthlyIncome, 0), overviewPeriod: OVERVIEW_PERIODS[s.overviewPeriod] ? s.overviewPeriod : 'month', billView: s.billView === 'month' ? 'month' : 'list' };
+    const settings = { currency: /^[A-Z]{3}$/.test(s.currency) ? s.currency : 'AUD', monthlyIncome: num(s.monthlyIncome, 0), overviewPeriod: OVERVIEW_PERIODS[s.overviewPeriod] ? s.overviewPeriod : 'month', billView: s.billView === 'month' ? 'month' : 'list', layouts: normaliseLayouts(s.layouts) };
     const categories = (Array.isArray(o.categories) ? o.categories : []).filter((c) => c && idOk(c.id)).slice(0, 60).map((c) => ({
       id: c.id, name: str(c.name, 40) || 'Unnamed', kind: ['spend', 'income', 'loan', 'transfer'].includes(c.kind) ? c.kind : 'spend', limit: num(c.limit, 0), slot: Math.round(num(c.slot, 0, SLOTS)),
       parentId: typeof c.parentId === 'string' ? c.parentId : null,
@@ -1197,7 +1209,7 @@ const BudgetLogic = (() => {
     return rows.map((r, i) => r.map((v, j) => (i > 0 && j === 3 ? v : q(v))).join(',')).join('\n');
   }
 
-  return { monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
+  return { LAYOUT_WIDTHS, normaliseLayouts, monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
     round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, cashflow, budgetStatus, summary,
     nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, cleanMap, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, monthBoundsKey, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, IMPORT_MAX_ROWS, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, superRates, superAge, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, defaultCategories, toCSV };
 })();
