@@ -8,6 +8,12 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-07
+
+### Changed
+- Switching banks: each section (Money coming in, Payments going out, Other things to do) has a progress bar under its "N of M sorted" count.
+- Finished items (Done or Not needed) fold away under **Sorted (n)** (**Done (n)** for the other jobs) at the bottom of their section, instead of sitting at the end of the list. Click it to open or close; it stays as you left it while you keep ticking things off. Setting an item back to To do returns it to the list.
+
 ## [0.17.0] - 2026-12-07
 
 ### Added
@@ -196,6 +202,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.18.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.18.0
 [0.17.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.17.0
 [0.16.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.16.0
 [0.15.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.15.0

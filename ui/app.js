@@ -56,7 +56,7 @@
 
   // ---- State ----
   let state = null;
-  const ui = { billMethod: '', txMonth: 'all', txCat: 'all', txSearch: '', txRange: null, superReal: true, summaryMonth: null };
+  const ui = { switchFold: {}, billMethod: '', txMonth: 'all', txCat: 'all', txSearch: '', txRange: null, superReal: true, summaryMonth: null };
   let fileHandle = null;                 // FileSystemFileHandle of your data file
   let fileStatus = 'none';               // none | connected | needs-permission | error
   let fileError = null, saving = false, saveQueued = false, saveTimer = null;
@@ -1063,7 +1063,18 @@
     };
     const rows = pr.rows.slice().sort((a, b) => (a.status === 'todo') === (b.status === 'todo') ? b.item.amount - a.item.amount : a.status === 'todo' ? -1 : 1);
     const ins = rows.filter((r) => r.item.dir === 'in'), outs = rows.filter((r) => r.item.dir === 'out');
-    const count = (list) => list.filter((r) => r.status !== 'todo').length + ' of ' + list.length + ' sorted';
+    // Section header: "5 of 8 sorted" with a bar under it.
+    const sectionCount = (done, total) => el('div', { class: 'sec-progress' }, el('span', { class: 'muted small', text: done + ' of ' + total + ' sorted' }),
+      el('div', { class: 'meter ok slim', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(done), 'aria-label': done + ' of ' + total + ' sorted' },
+        el('i', { style: 'width:' + (total ? Math.round((done / total) * 100) : 0) + '%' })));
+    // What's left stays in the list; finished items fold away under "Sorted (n)", open or closed as you left it.
+    const foldList = (key, todo, done, emptyText, doneText) => {
+      const d = done.length ? el('details', { class: 'switch-fold', ontoggle: (e) => { ui.switchFold[key] = e.target.open; } },
+        el('summary', null, el('span', { text: (doneText || 'Sorted') + ' (' + done.length + ')' })), el('div', { class: 'rows' }, done)) : null;
+      if (d && ui.switchFold[key]) d.open = true;
+      return [todo.length ? el('div', { class: 'rows' }, todo) : el('p', { class: 'muted small', text: done.length ? 'Everything here is sorted.' : emptyText }), d];
+    };
+    const countOf = (list) => list.filter((r) => r.status !== 'todo').length;
     const pct = pr.total ? Math.round((pr.totalDone / pr.total) * 100) : 0;
     const acctSel = el('select', { 'aria-label': 'Which import is ' + newLabel, onchange: (e) => setSwitch((x) => { x.newAcct = e.target.value || null; }, null) },
       [el('option', { value: '', text: 'Work it out from my next new import' })].concat(profiles.map((p) => el('option', { value: p.id, text: p.name + (p.lastUsed ? ' (last imported ' + fmtDate(p.lastUsed, true) + ')' : '') }))));
@@ -1101,11 +1112,12 @@
         el('div', { class: 'switch-progress' }, el('b', { text: pr.totalDone + ' of ' + pr.total + ' done' }), el('span', { class: 'muted small', text: (sw.oldName || sw.newName ? (sw.oldName || 'Old bank') + ' → ' + (sw.newName || 'new bank') + ' · ' : '') + 'started ' + fmtDate(sw.started, true) })),
         el('div', { class: 'meter ok' }, el('i', { style: 'width:' + pct + '%' })),
         el('p', { class: 'small muted', text: acctProf ? 'Payments that turn up in your “' + acctProf.name + '” imports tick themselves off.' : 'Import a CSV from ' + newLabel + ' and payments that show up in it tick themselves off. Until then, tick them yourself.' })),
-      card('Money coming in', 'Give each of these your new BSB and account number.', el('span', { class: 'muted small', text: count(ins) }),
-        ins.length ? el('div', { class: 'rows' }, ins.map(itemRow)) : el('p', { class: 'muted small', text: 'No regular money coming in was found. Add your pay with “Add something” below if it’s missing.' })),
-      card('Payments going out', 'Bills, subscriptions and other regular payments. Card payments need your new card; direct debits can be moved with the switching list.', el('span', { class: 'muted small', text: count(outs) }),
-        outs.length ? el('div', { class: 'rows' }, outs.map(itemRow)) : el('p', { class: 'muted small', text: 'No regular payments were found yet.' })),
-      card('Other things to do', joint ? 'Jobs you each do yourselves have a tick for each of you. They’re crossed off once you’ve both ticked them.' : null, el('span', { class: 'muted small', text: pr.tasksDone + ' of ' + pr.tasks.length }), el('div', { class: 'rows' }, taskRows)),
+      card('Money coming in', 'Give each of these your new BSB and account number.', sectionCount(countOf(ins), ins.length),
+        ...foldList('in', ins.filter((x) => x.status === 'todo').map(itemRow), ins.filter((x) => x.status !== 'todo').map(itemRow), 'No regular money coming in was found. Add your pay with “Add something” below if it’s missing.')),
+      card('Payments going out', 'Bills, subscriptions and other regular payments. Card payments need your new card; direct debits can be moved with the switching list.', sectionCount(countOf(outs), outs.length),
+        ...foldList('out', outs.filter((x) => x.status === 'todo').map(itemRow), outs.filter((x) => x.status !== 'todo').map(itemRow), 'No regular payments were found yet.')),
+      card('Other things to do', joint ? 'Jobs you each do yourselves have a tick for each of you. They’re crossed off once you’ve both ticked them.' : null, sectionCount(pr.tasksDone, pr.tasks.length),
+        ...foldList('tasks', taskRows.filter((_, i) => pr.tasks[i].status === 'todo'), taskRows.filter((_, i) => pr.tasks[i].status !== 'todo'), '', 'Done')),
       card('Checklist settings', null, null,
         el('div', { class: 'switch-setup' },
           el('label', null, el('span', { class: 'small muted', text: 'Which import is ' + newLabel + '?' }), acctSel),

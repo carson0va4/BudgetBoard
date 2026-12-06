@@ -248,6 +248,14 @@ details.tableview table { margin-top: 8px; font-size: 13px; }
 .switch-what { min-width: 0; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .switch-row .meta, .switch-task .meta { display: block; font-size: 13px; color: var(--ink-3); }
 .switch-task .check { align-items: flex-start; }
+.sec-progress { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; min-width: 140px; }
+.meter.slim { height: 6px; width: 140px; }
+.switch-fold { margin-top: 8px; border-top: 1px solid var(--grid); }
+.switch-fold > summary { cursor: pointer; padding: 12px 0 4px; font-size: 14px; color: var(--ink-2); list-style: none; display: flex; align-items: center; gap: 8px; }
+.switch-fold > summary::-webkit-details-marker { display: none; }
+.switch-fold > summary::before { content: '▸'; display: inline-block; transition: transform .15s; color: var(--ink-3); }
+.switch-fold[open] > summary::before { transform: rotate(90deg); }
+.switch-fold > summary:hover span { text-decoration: underline; }
 .switch-task.has-parts { flex-direction: column; align-items: stretch; gap: 6px; }
 .switch-task-main { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; }
 .switch-task:not(.has-parts) > .switch-task-main { width: 100%; }
