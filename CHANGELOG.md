@@ -8,6 +8,11 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.23.1] - 2026-12-07
+
+### Changed
+- Preferences: **Updates** and **About** (now called **Version**) have their own **Updates and about** card at the bottom, instead of sitting in the middle of **Your data**. Updates works as before, with **Check now** and the status.
+
 ## [0.23.0] - 2026-12-07
 
 ### Added
@@ -276,6 +281,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.23.1]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.23.1
 [0.23.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.23.0
 [0.22.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.22.0
 [0.21.4]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.21.4

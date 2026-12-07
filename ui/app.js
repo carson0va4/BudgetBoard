@@ -2003,9 +2003,10 @@
         pref('Restore', 'Load a backup file. It’s read on this PC and replaces what’s here (you can undo).', btn('Choose backup file…', () => fileIn.click(), 'small'), fileIn),
         pref('Import', 'Bring in a CSV from your bank, with every row categorised for you to check.', btn('Import CSV…', () => goto('import'), 'small')),
         pref('Transactions', 'For spreadsheets.', btn('Copy as CSV', copyCSV, 'small'), btn('Download CSV', () => saveFile('budget-transactions-' + today() + '.csv', L.toCSV(state)), 'small')),
+        pref('Start over', null, btn('Load example data', () => commit((s) => { Object.assign(s, L.exampleState(today())); }, 'Example data loaded'), 'small'), erase)),
+      card('Updates and about', 'You can also check for updates from the bottom of the sidebar.', null,
         pref('Updates', HOST ? 'Asks GitHub for the latest version number. Update now downloads the new app from GitHub and checks it before installing. Nothing about your budget is sent.' : 'Asks GitHub for the latest version number. Nothing about your budget is sent.', ...updatePref()),
-        pref('About', null, el('span', { class: 'muted', text: 'Budget Board ' + APP_VERSION + (HOST ? ' · Windows app' : ' · browser version') }), el('a', { href: 'https://github.com/carson0va4/BudgetBoard/releases', target: '_blank', rel: 'noopener noreferrer', class: 'small', text: 'Releases and changes' })),
-        pref('Start over', null, btn('Load example data', () => commit((s) => { Object.assign(s, L.exampleState(today())); }, 'Example data loaded'), 'small'), erase)));
+        pref('Version', null, el('span', { class: 'muted', text: 'Budget Board ' + APP_VERSION + (HOST ? ' · Windows app' : ' · browser version') }), el('a', { href: 'https://github.com/carson0va4/BudgetBoard/releases', target: '_blank', rel: 'noopener noreferrer', class: 'small', text: 'Releases and changes' }))));
   }
 
   // ---- Data in/out ----
