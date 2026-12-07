@@ -476,3 +476,20 @@ test('charts can split subcategories out of their main category', () => {
   const n = L.normaliseState(JSON.parse(JSON.stringify(s)));
   assert.equal(n.charts[0].subs, true); assert.equal(n.charts[1].subs, false);
 });
+
+test('editing a bill updates its switching checklist item, keeping ticks', () => {
+  const s = L.emptyState();
+  s.bills = [{ id: 'kip', name: 'Kip', amount: 125, frequency: 'weekly', nextDue: '2026-12-13', categoryId: 'pet', method: 'card' }];
+  s.switch = L.startSwitch(s, { today: '2026-12-07' });
+  const it = s.switch.items.find((i) => i.billId === 'kip');
+  s.switch.status[it.id] = 'done';
+  s.bills[0].amount = 65; s.bills[0].name = 'Kip walks'; s.bills[0].method = 'dd';
+  assert.equal(L.syncSwitchItems(s), 1);
+  assert.equal(it.amount, 65); assert.equal(it.name, 'Kip walks'); assert.equal(it.hint.kind, 'dd');
+  assert.equal(s.switch.status[it.id], 'done');
+  assert.equal(L.syncSwitchItems(s), 0);
+  // Data saved by older versions is put right when it loads.
+  it.amount = 125;
+  const back = L.normaliseState(JSON.parse(JSON.stringify(s)));
+  assert.equal(back.switch.items.find((i) => i.billId === 'kip').amount, 65);
+});

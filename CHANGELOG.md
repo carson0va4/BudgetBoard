@@ -8,6 +8,11 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.25.1] - 2026-12-07
+
+### Fixed
+- The **Switching banks** checklist now follows changes to bills and the home loan. Editing a bill's name, amount, how often or how it's paid updates its checklist item, and ticks are kept. Items that were already out of date (like a bill whose amount was changed after it joined the checklist) are corrected when the app opens.
+
 ## [0.25.0] - 2026-12-07
 
 ### Added
@@ -297,6 +302,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.25.1]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.25.1
 [0.25.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.25.0
 [0.24.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.24.0
 [0.23.1]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.23.1

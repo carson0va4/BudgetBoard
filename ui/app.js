@@ -230,7 +230,7 @@
   let lastUndo = null;
   function commit(mutate, message, opts) {
     const before = serialise();
-    mutate(state); sortTx(); persist(); render();
+    mutate(state); L.syncSwitchItems(state); sortTx(); persist(); render();
     lastUndo = () => { state = L.normaliseState(JSON.parse(before)); persist(); render(); toast('Undone'); lastUndo = null; };
     if (message) toast(message, opts && opts.noUndo ? null : lastUndo);
   }

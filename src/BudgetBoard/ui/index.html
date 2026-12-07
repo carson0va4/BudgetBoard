@@ -1475,6 +1475,28 @@ const BudgetLogic = (() => {
   }
   // A new bill joins a running bank-switch checklist. If the checklist already has that shop as a regular payment,
   // that line becomes the bill and keeps its tick.
+  // Keeps checklist items in step with the bills and loan they came from: name, amount, how often and how it's
+  // paid are copied from the bill each time anything changes, so editing a bill updates the checklist. Ticks
+  // are kept. Returns how many items changed.
+  function syncSwitchItems(state) {
+    const sw = state.switch; if (!sw || !Array.isArray(sw.items)) return 0;
+    let n = 0;
+    for (const it of sw.items) {
+      let next = null;
+      if (it.billId) {
+        const b = state.bills.find((x) => x.id === it.billId); if (!b) continue;
+        const m = billMethod(b);
+        next = { name: b.name, amount: round2(b.amount), frequency: b.frequency, hint: METHOD_HINTS[m] ? { kind: m, text: METHOD_HINTS[m] } : (it.hint && !METHOD_HINTS[it.hint.kind] ? it.hint : payHint(state.transactions.filter((t) => t.billId === b.id).map((t) => t.description), 'out')) };
+      } else if (it.loan && state.loan) {
+        next = { name: state.loan.name || 'Home loan', amount: round2(state.loan.repayment + (state.loan.extra || 0)), frequency: state.loan.frequency };
+      }
+      if (!next) continue;
+      let changed = false;
+      for (const k of Object.keys(next)) if (JSON.stringify(it[k]) !== JSON.stringify(next[k])) { it[k] = next[k]; changed = true; }
+      if (changed) n++;
+    }
+    return n;
+  }
   function switchAddBill(state, billId) {
     const sw = state.switch; const b = state.bills.find((x) => x.id === billId);
     if (!sw || !b || b.frequency === 'once' || sw.items.some((i) => i.billId === billId)) return false;
@@ -1741,7 +1763,9 @@ const BudgetLogic = (() => {
     const dz = o.dismissed && typeof o.dismissed === 'object' ? o.dismissed : {};
     const dismissed = { recurring: (Array.isArray(dz.recurring) ? dz.recurring : []).filter((k) => typeof k === 'string' && /^[a-z& ]{1,60}$/.test(k)).slice(0, 500) };
     const switchState = normaliseSwitch(o.switch, importProfiles);
-    return { version: 1, settings, categories, bills, loan, transactions, charts, super: superState, rules, importProfiles, dismissed, switch: switchState, isExample: !!o.isExample };
+    const out = { version: 1, settings, categories, bills, loan, transactions, charts, super: superState, rules, importProfiles, dismissed, switch: switchState, isExample: !!o.isExample };
+    syncSwitchItems(out);
+    return out;
   }
 
   // ---- Example data (deterministic for a given date) ----
@@ -1835,7 +1859,7 @@ const BudgetLogic = (() => {
     return rows.map((r, i) => r.map((v, j) => (i > 0 && j === 3 ? v : q(v))).join(',')).join('\n');
   }
 
-  return { broadRules, stepBack, removeRepayment, LAYOUT_WIDTHS, normaliseLayouts, monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
+  return { syncSwitchItems, broadRules, stepBack, removeRepayment, LAYOUT_WIDTHS, normaliseLayouts, monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
     round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, cashflow, budgetStatus, summary,
     nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, cleanMap, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, monthBoundsKey, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, IMPORT_MAX_ROWS, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, superRates, superAge, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, defaultCategories, toCSV };
 })();
@@ -1847,7 +1871,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
 (() => {
   'use strict';
   const L = BudgetLogic;
-  const APP_VERSION = '0.25.0';  // filled in from Directory.Build.props by ui/build.py
+  const APP_VERSION = '0.25.1';  // filled in from Directory.Build.props by ui/build.py
 
   // ---- Tweakable constants ----
   const TEAL = '#0e7f81';               // default accent (custom accent overrides it)
@@ -2075,7 +2099,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
   let lastUndo = null;
   function commit(mutate, message, opts) {
     const before = serialise();
-    mutate(state); sortTx(); persist(); render();
+    mutate(state); L.syncSwitchItems(state); sortTx(); persist(); render();
     lastUndo = () => { state = L.normaliseState(JSON.parse(before)); persist(); render(); toast('Undone'); lastUndo = null; };
     if (message) toast(message, opts && opts.noUndo ? null : lastUndo);
   }
