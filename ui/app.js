@@ -1387,29 +1387,43 @@
     HOST.postMessage({ type: 'installUpdate', version: update.latest.tag.replace(/^v/, '') });
   }
   const INSTALL_TEXT = { downloading: 'Downloading', installing: 'Checking and installing', restarting: 'Saving and restarting' };
+  // The top banner only offers the update; once you click Update now, progress shows in a bar fixed to the
+  // bottom of the window (#updDock), so it stays in sight on every page and wherever you've scrolled.
   function updateBanner() {
-    const ins = update.install;
-    if (!ins && (!newerAvailable() || lsGet(UPD.skip) === update.latest.tag)) return null;
-    const v = update.latest ? update.latest.tag.replace(/^v/, '') : '';
-    const notes = update.latest ? el('a', { class: 'btn ghost', href: update.latest.url, target: '_blank', rel: 'noopener noreferrer', text: 'See what’s new' }) : null;
-    if (ins && ins.stage !== 'failed') {
-      const pct = Math.round((ins.progress || 0) * 100);
-      return el('div', { class: 'banner update', role: 'status', id: 'updBanner' },
-        el('p', null, el('b', { text: INSTALL_TEXT[ins.stage] + ' Budget Board ' + v + '…' }), ins.stage === 'downloading' ? ' ' + pct + '%' : ins.stage === 'restarting' ? ' Your data is saved first, then the new version opens.' : ''),
-        el('div', { class: 'meter ok upd-meter', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(ins.stage === 'downloading' ? pct : 100) }, el('i', { style: 'width:' + (ins.stage === 'downloading' ? pct : 100) + '%' })));
-    }
-    if (ins && ins.stage === 'failed') {
-      return el('div', { class: 'banner update', role: 'alert', id: 'updBanner' },
-        el('p', null, el('b', { text: 'The update didn’t finish. ' }), ins.message || 'Something went wrong.', ' Nothing was changed.'),
-        el('div', { class: 'top-actions' }, btn('Not now', () => { update.install = null; if (update.latest) lsSet(UPD.skip, update.latest.tag); render(); }, 'ghost'), notes, newerAvailable() ? btn('Try again', installUpdate, 'primary') : null));
-    }
+    if (update.install) return null;
+    if (!newerAvailable() || lsGet(UPD.skip) === update.latest.tag) return null;
+    const v = update.latest.tag.replace(/^v/, '');
+    const notes = el('a', { class: 'btn ghost', href: update.latest.url, target: '_blank', rel: 'noopener noreferrer', text: 'See what’s new' });
     return el('div', { class: 'banner update', role: 'note', id: 'updBanner' },
       el('p', null, el('b', { text: 'Budget Board ' + v + ' is out. ' }), HOST ? 'Update now downloads it from GitHub, checks it, and restarts the app. Your data and backups stay where they are.' : 'Download the new BudgetBoard.html from the release page and use it in place of this one. Your data stays where it is.'),
       el('div', { class: 'top-actions' }, btn('Not now', () => { lsSet(UPD.skip, update.latest.tag); render(); }, 'ghost'), notes, HOST ? btn('Update now', installUpdate, 'primary') : null));
   }
+  function updateDock() {
+    const ins = update.install; if (!ins) return null;
+    const v = update.latest ? update.latest.tag.replace(/^v/, '') : '';
+    if (ins.stage === 'failed') {
+      return el('div', { id: 'updDock', class: 'upd-dock failed', role: 'alert' },
+        el('div', { class: 'upd-text' }, el('b', { text: 'The update didn’t finish. ' }), (ins.message || 'Something went wrong.') + ' Nothing was changed.'),
+        el('div', { class: 'top-actions' },
+          update.latest ? el('a', { class: 'btn small ghost', href: update.latest.url, target: '_blank', rel: 'noopener noreferrer', text: 'Release page' }) : null,
+          newerAvailable() ? btn('Try again', installUpdate, 'small primary') : null,
+          el('button', { type: 'button', class: 'upd-close', 'aria-label': 'Close', title: 'Close', text: '×', onclick: () => { update.install = null; refreshUpdateBanner(); } })));
+    }
+    const pct = ins.stage === 'downloading' ? Math.round((ins.progress || 0) * 100) : 100;
+    return el('div', { id: 'updDock', class: 'upd-dock', role: 'status', 'aria-live': 'polite' },
+      el('div', { class: 'upd-text' }, el('b', { text: INSTALL_TEXT[ins.stage] + ' Budget Board ' + v + '…' }),
+        ins.stage === 'downloading' ? ' ' + pct + '%' : ins.stage === 'restarting' ? ' Your data is saved first, then the new version opens.' : ''),
+      el('div', { class: 'meter ok upd-meter', role: 'progressbar', 'aria-label': 'Update progress', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) }, el('i', { style: 'width:' + pct + '%' })));
+  }
   function refreshUpdateBanner() {
     const old = document.getElementById('updBanner'); const next = updateBanner();
-    if (old) { if (next) old.replaceWith(next); else old.remove(); } else render();
+    if (old && next) old.replaceWith(next); else if (old) old.remove(); else if (next) $('banner').append(next);
+    renderDock();
+  }
+  function renderDock() {
+    const old = document.getElementById('updDock'); const next = updateDock();
+    if (old && next) old.replaceWith(next); else if (old) old.remove(); else if (next) document.body.append(next);
+    document.body.classList.toggle('upd-docked', !!next);
   }
   function updatePref() {
     const on = updatesOn();
@@ -2049,7 +2063,7 @@
     $('pageActions').replaceChildren(...pageActions(page));
     const node = RENDER[page]();
     $('page').replaceChildren(node);
-    drawPending(); setChip(); sendAppearance();
+    drawPending(); setChip(); sendAppearance(); renderDock();
     lastRendered = page;
     if (keepY !== null) {
       window.scrollTo(0, keepY);
