@@ -316,7 +316,8 @@ button.cal-day:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .dash-item.fixed > .card .chart-box { flex: 1; height: auto; min-height: 100px; }
 .dash-item.fixed > .stack { overflow: auto; }
 .dash-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.dash-bar.editing { padding: 12px 14px; border: 1px dashed var(--accent); border-radius: 12px; background: var(--surface); justify-content: space-between; }
+.dash-bar.editing { padding: 12px 14px; border: 1px dashed var(--accent); border-radius: 12px; background: var(--surface); justify-content: space-between;
+  position: sticky; top: 10px; z-index: 20; box-shadow: 0 8px 24px rgba(0,0,0,.28); }
 .dash-help { flex: 1 1 360px; font-size: 14px; }
 .dash-hidden { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .dash.editing .dash-item > :first-child { pointer-events: none; user-select: none; outline: 2px dashed var(--ink-4); outline-offset: -2px; border-radius: 14px; }
@@ -1707,7 +1708,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
 (() => {
   'use strict';
   const L = BudgetLogic;
-  const APP_VERSION = '0.21.1';  // filled in from Directory.Build.props by ui/build.py
+  const APP_VERSION = '0.21.2';  // filled in from Directory.Build.props by ui/build.py
 
   // ---- Tweakable constants ----
   const TEAL = '#0e7f81';               // default accent (custom accent overrides it)

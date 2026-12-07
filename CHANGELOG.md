@@ -8,6 +8,11 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-07
+
+### Changed
+- Overview: while customising, the bar with Hidden widgets, + Add chart, Reset layout and Done stays at the top of the screen as you scroll, so it's always in reach.
+
 ## [0.21.1] - 2026-12-07
 
 ### Fixed
@@ -247,6 +252,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.21.2]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.21.2
 [0.21.1]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.21.1
 [0.21.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.21.0
 [0.20.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.20.0
