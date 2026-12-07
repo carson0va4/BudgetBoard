@@ -8,6 +8,12 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-07
+
+### Added
+- The bottom of the sidebar shows which version you're on, with a **Check for updates** link, so you no longer have to scroll to the end of Preferences. When a new version is out, the line is highlighted and says so, with **Update now** (Windows app) or **Get it** (browser version).
+- The **Preferences** menu item shows a dot while an update is waiting, including after you click **Not now** on the update banner.
+
 ## [0.22.0] - 2026-12-07
 
 ### Added
@@ -270,6 +276,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.23.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.23.0
 [0.22.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.22.0
 [0.21.4]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.21.4
 [0.21.3]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.21.3

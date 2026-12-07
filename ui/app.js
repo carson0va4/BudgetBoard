@@ -1370,7 +1370,7 @@
     if (!force && !updatesOn()) return;
     const last = Number(lsGet(UPD.last)) || 0;
     if (!force && Date.now() - last < UPDATE_EVERY_MS) return;
-    update.status = 'checking'; update.error = null; if (currentPage() === 'preferences') render();
+    update.status = 'checking'; update.error = null; if (currentPage() === 'preferences') render(); else renderSideUpdate();
     const ctl = typeof AbortController === 'function' ? new AbortController() : null; const timer = setTimeout(() => ctl && ctl.abort(), 8000);
     try {
       const res = await fetch(UPDATE_URL, { headers: { Accept: 'application/vnd.github+json' }, signal: ctl ? ctl.signal : undefined, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
@@ -1423,12 +1423,46 @@
   function refreshUpdateBanner() {
     const old = document.getElementById('updBanner'); const next = updateBanner();
     if (old && next) old.replaceWith(next); else if (old) old.remove(); else if (next) $('banner').append(next);
-    renderDock();
+    renderDock(); renderSideUpdate();
   }
   function renderDock() {
     const old = document.getElementById('updDock'); const next = updateDock();
     if (old && next) old.replaceWith(next); else if (old) old.remove(); else if (next) document.body.append(next);
     document.body.classList.toggle('upd-docked', !!next);
+  }
+  // The sidebar's version line: always in sight, checks on click, and turns into "x.y.z is ready" when there's
+  // an update. The Preferences menu item gets a dot while one is waiting, even after "Not now" on the banner.
+  function renderSideUpdate() {
+    const box = $('sideVersion'); if (!box) return;
+    const newer = newerAvailable(); const ins = update.install;
+    const parts = [];
+    if (newer) {
+      const v = update.latest.tag.replace(/^v/, '');
+      parts.push(el('span', { class: 'side-ver-new', text: 'Version ' + v + ' is ready' }));
+      if (ins) parts.push(el('span', { text: ins.stage === 'failed' ? 'The update didn’t finish' : 'Updating…' }));
+      else if (HOST) parts.push(el('button', { type: 'button', class: 'linkbtn side-ver-btn', text: 'Update now', onclick: installUpdate }));
+      else parts.push(el('a', { class: 'linkbtn side-ver-btn', href: update.latest.url, target: '_blank', rel: 'noopener noreferrer', text: 'Get it' }));
+      parts.push(el('span', { class: 'side-ver-cur', text: 'You have ' + APP_VERSION }));
+    } else {
+      parts.push(el('span', { text: 'Version ' + APP_VERSION }));
+      if (update.status === 'checking') parts.push(el('span', { text: 'Checking for updates…' }));
+      else {
+        if (update.status === 'error') parts.push(el('span', { class: 'side-ver-err', text: 'Couldn’t check: ' + update.error }));
+        else if (update.status === 'done') parts.push(el('span', { text: 'You’re up to date' }));
+        parts.push(el('button', { type: 'button', class: 'linkbtn side-ver-btn', text: update.status === 'idle' ? 'Check for updates' : 'Check again', onclick: () => checkForUpdate(true) }));
+      }
+    }
+    box.replaceChildren(...parts);
+    box.classList.toggle('has-update', !!newer);
+    const pref = document.querySelector('#nav a[data-page="preferences"]');
+    if (pref) {
+      const flag = !!newer && !ins;
+      pref.classList.toggle('has-update', flag);
+      let note = pref.querySelector('.nav-note');
+      if (flag && !note) { note = el('span', { class: 'nav-note', text: ' (update ready)' }); pref.append(note); }
+      else if (!flag && note) note.remove();
+      if (flag) pref.title = 'Version ' + update.latest.tag.replace(/^v/, '') + ' is ready'; else pref.removeAttribute('title');
+    }
   }
   function updatePref() {
     const on = updatesOn();
@@ -2051,6 +2085,7 @@
     const keepY = page === lastRendered ? window.scrollY : null; const pageEl = $('page');
     if (keepY !== null) pageEl.style.minHeight = pageEl.offsetHeight + 'px'; document.body.classList.toggle('on-import', page === 'import' && !!imp);
     { const n = document.querySelector('#nav a[data-page="switch"]'); if (n) n.hidden = !state.switch && page !== 'switch'; }
+    renderSideUpdate();
     for (const a of document.querySelectorAll('#nav a')) { if (a.dataset.page === page || (page === 'import' && a.dataset.page === 'transactions')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
     $('pageTitle').textContent = PAGES[page].title; $('pageSub').textContent = PAGES[page].sub;
     const banner = $('banner'); banner.replaceChildren();
@@ -2084,7 +2119,6 @@
   $('dlg').addEventListener('cancel', (e) => { e.preventDefault(); if ($('dlg')._requestClose) $('dlg')._requestClose(); else $('dlg').close(); });
 
   // ---- Start ----
-  $('sideVersion').textContent = 'Version ' + APP_VERSION;
   applyTheme(); applyAccent();
   // Test helpers: ?page=bills and ?theme=dark open straight to a page or theme.
   try {
