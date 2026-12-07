@@ -8,6 +8,16 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-07
+
+### Changed
+- **Category rules** are grouped by category instead of one long table. Each category is a row you can open: closed, it shows its rules in one line and how many there are; open, every rule is a chip you click to edit, with **+ Add** for a new rule already set to that category. Open categories stay open while you work.
+- A search box finds rules by shop or category name, opening the categories that match.
+- The same view is used on Preferences, Transactions and the import page (the short "Showing 12" version is gone).
+
+### Fixed
+- A card's button (such as **+ Add rule**) stays at the top right when the card's description is long, instead of dropping below it.
+
 ## [0.23.1] - 2026-12-07
 
 ### Changed
@@ -281,6 +291,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.24.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.24.0
 [0.23.1]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.23.1
 [0.23.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.23.0
 [0.22.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.22.0

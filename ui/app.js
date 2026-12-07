@@ -56,7 +56,7 @@
 
   // ---- State ----
   let state = null;
-  const ui = { layoutEdit: false, layoutFocus: null, calMonth: 0, switchFold: {}, billMethod: '', txMonth: 'all', txCat: 'all', txSearch: '', txRange: null, superReal: true, summaryMonth: null };
+  const ui = { layoutEdit: false, layoutFocus: null, calMonth: 0, switchFold: {}, billMethod: '', txMonth: 'all', txCat: 'all', txSearch: '', txRange: null, superReal: true, summaryMonth: null, ruleOpen: {}, ruleQuery: '' };
   let fileHandle = null;                 // FileSystemFileHandle of your data file
   let fileStatus = 'none';               // none | connected | needs-permission | error
   let fileError = null, saving = false, saveQueued = false, saveTimer = null;
@@ -1714,12 +1714,12 @@
   }
 
   // ---- Category rules (used by every import) ----
-  function ruleForm(r) {
+  function ruleForm(r, presetCat) {
     openForm({
       title: r ? 'Edit rule' : 'Add a category rule',
       intro: 'When an imported description contains this text, it gets this category. Longer, more specific text wins over shorter text.',
       fields: [{ id: 'pattern', label: 'Description contains', value: r ? r.pattern : '', placeholder: 'e.g. woolworths' },
-        { id: 'categoryId', label: 'Category', type: 'select', value: r ? r.categoryId : 'groceries', options: catOptions(['spend', 'income', 'loan', 'transfer'], false), newCategory: 'spend' },
+        { id: 'categoryId', label: 'Category', type: 'select', value: r ? r.categoryId : (presetCat && cat(presetCat) ? presetCat : 'groceries'), options: catOptions(['spend', 'income', 'loan', 'transfer'], false), newCategory: 'spend' },
         { id: 'applyNow', label: 'Also put transactions you already have that match it into this category', type: 'checkbox', value: true }],
       danger: r ? { label: 'Delete rule', onClick: () => commit((s) => { s.rules = s.rules.filter((x) => x.id !== r.id); }, 'Rule deleted') } : null,
       onSubmit: (v) => {
@@ -1741,14 +1741,54 @@
     commit((s) => { for (const t of s.transactions) if (!t.categoryId) { const c = L.categorise(s, ctx, t.description, t.amount); if (c.categoryId && c.source !== 'keyword') { t.categoryId = c.categoryId; n++; } } }, null);
     toast(n ? 'Categorised ' + n + ' transactions from your rules and history' : 'No uncategorised transactions matched a rule');
   }
+  // Rules grouped by category. Each category is a fold: closed, it shows a one-line preview of its rules;
+  // open, every rule is a chip you can click to edit, plus "+ Add" for that category. Search opens the
+  // groups that match and shows only the matching rules.
+  function ruleGroups(rules) {
+    const byCat = new Map();
+    for (const r of rules) { const k = cat(r.categoryId) ? r.categoryId : ''; if (!byCat.has(k)) byCat.set(k, []); byCat.get(k).push(r); }
+    const out = [];
+    for (const c of catOrdered(state.categories)) if (byCat.has(c.id)) out.push({ id: c.id, rules: byCat.get(c.id) });
+    if (byCat.has('')) out.push({ id: '', rules: byCat.get('') });
+    for (const g of out) g.rules.sort((a, b) => a.pattern.localeCompare(b.pattern));
+    return out;
+  }
+  function rulesList() {
+    const all = state.rules || [];
+    const q = ui.ruleQuery.trim().toLowerCase();
+    const groups = ruleGroups(all).map((g) => {
+      if (!q) return g;
+      const nameHit = catFull(g.id).toLowerCase().includes(q);
+      return { id: g.id, rules: nameHit ? g.rules : g.rules.filter((r) => r.pattern.includes(q)) };
+    }).filter((g) => g.rules.length);
+    if (!groups.length) return el('p', { class: 'muted small rule-empty', text: 'No rules match “' + ui.ruleQuery.trim() + '”.' });
+    return el('div', { class: 'rule-groups' }, groups.map((g) => {
+      const name = g.id ? catFull(g.id) : 'Missing category';
+      const count = g.rules.length + (g.rules.length === 1 ? ' rule' : ' rules');
+      const d = el('details', { class: 'rule-group' },
+        el('summary', null,
+          el('span', { class: 'rule-cat' }, g.id ? catDot(g.id) : el('span', { class: 'dot', 'aria-hidden': 'true' }), el('span', { class: 'rule-name', text: name })),
+          el('span', { class: 'rule-preview', 'aria-hidden': 'true' }, g.rules.map((r) => el('span', { class: 'rule-chip', text: r.pattern }))),
+          el('span', { class: 'rule-count muted small', text: count })),
+        el('div', { class: 'rule-chips' },
+          g.rules.map((r) => el('button', { type: 'button', class: 'rule-chip', text: r.pattern, title: 'Edit this rule', 'aria-label': 'Edit rule ' + r.pattern + ' (' + name + ')', onclick: () => ruleForm(r) })),
+          el('button', { type: 'button', class: 'rule-chip rule-add', text: '+ Add', title: 'Add a rule for ' + name, 'aria-label': 'Add a rule for ' + name, onclick: () => ruleForm(null, g.id || null) })));
+      d.open = q ? true : !!ui.ruleOpen[g.id];
+      d.addEventListener('toggle', () => { if (!ui.ruleQuery.trim()) { if (d.open) ui.ruleOpen[g.id] = true; else delete ui.ruleOpen[g.id]; } });
+      return d;
+    }));
+  }
   function rulesCard(compact) {
-    const rules = (state.rules || []).slice().sort((a, b) => a.pattern.localeCompare(b.pattern));
+    const rules = state.rules || [];
     const uncategorised = state.transactions.filter((t) => !t.categoryId).length;
-    return card('Category rules', rules.length + (rules.length === 1 ? ' rule' : ' rules') + '. Imports check these first, then shops you’ve categorised before, then common Australian merchants.', btn('+ Add rule', () => ruleForm(), 'small'),
-      rules.length ? el('div', { class: 'table-wrap' }, el('table', null, el('thead', null, el('tr', null, el('th', { text: 'Description contains' }), el('th', { text: 'Category' }))),
-        el('tbody', null, (compact ? rules.slice(0, 12) : rules).map((r) => el('tr', { class: 'click', tabindex: '0', onclick: () => ruleForm(r), onkeydown: (e) => { if (e.key === 'Enter') ruleForm(r); } }, el('td', null, el('code', { text: r.pattern })), el('td', null, catLabel(r.categoryId)))))))
-        : el('p', { class: 'muted small', text: 'No rules yet. They’re made when you change a category during an import, or you can add one.' }),
-      el('div', { class: 'card-foot' }, el('span', { text: compact && rules.length > 12 ? 'Showing 12. See them all in Preferences.' : uncategorised ? uncategorised + ' transactions have no category.' : '' }),
+    const groups = ruleGroups(rules).length;
+    const box = el('div', { class: 'rule-list' }, rules.length ? rulesList() : null);
+    const search = el('input', { type: 'search', class: 'rule-search', placeholder: 'Find a rule, shop or category', value: ui.ruleQuery, 'aria-label': 'Find a rule, shop or category',
+      oninput: (e) => { ui.ruleQuery = e.target.value; box.replaceChildren(rulesList()); } });
+    return card('Category rules', rules.length + (rules.length === 1 ? ' rule' : ' rules') + (rules.length ? ' in ' + groups + (groups === 1 ? ' category' : ' categories') : '') + '. Imports check these first, then shops you’ve categorised before, then common Australian merchants. Open a category to edit its rules.', btn('+ Add rule', () => ruleForm(), 'small'),
+      rules.length ? search : el('p', { class: 'muted small', text: 'No rules yet. They’re made when you change a category during an import, or you can add one.' }),
+      box,
+      el('div', { class: 'card-foot' }, el('span', { text: uncategorised ? uncategorised + ' transactions have no category.' : '' }),
         el('span', { class: 'top-actions' }, uncategorised ? btn('Categorise them from rules', applyRulesToUncategorised, 'small') : null,
           rules.length ? btn('Apply rules to all transactions', () => { let n = 0; commit((s) => { n = L.applyRules(s); }, null); toast(n ? 'Moved ' + n + (n === 1 ? ' transaction' : ' transactions') + ' to their rule’s category' : 'Everything already matches your rules', n ? lastUndo : null); }, 'small') : null)));
   }
