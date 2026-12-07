@@ -8,6 +8,18 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-07
+
+### Added
+- **Update now** (Windows app): when a newer version is out, the update banner (and Preferences → Updates) can install it for you.
+  - The app downloads the new version from this project's GitHub release, checks it against the release's SHA256SUMS, saves your data, replaces itself in the same folder (so shortcuts and pins keep working) and restarts into the new version.
+  - Progress shows in the banner. If anything fails, nothing is changed and you can try again.
+  - After restarting, a message confirms the new version.
+  - If Windows won't let the app replace itself where it is, it leaves the checked download in `%LOCALAPPDATA%\Budget Board\Updates` and opens that folder.
+
+### Security
+- Updates only come from GitHub: the API, github.com and GitHub's release file servers, over HTTPS, with every redirect checked and sizes capped. Only the exact files for the requested version are used, and the app is only installed if its checksum matches. The page itself still only talks to the GitHub API, to check the version number.
+
 ## [0.20.0] - 2026-12-07
 
 ### Added
@@ -227,6 +239,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.21.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.21.0
 [0.20.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.20.0
 [0.19.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.19.0
 [0.18.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.18.0

@@ -171,4 +171,74 @@ static class Tests
         Is(Accent.TitleBarFill("#000000") == "#000000", "dark colours unchanged");
         Is(Accent.TitleBarFill("bogus") == Accent.TitleBarFill(Accent.Teal), "bad colour falls back to teal");
     }
+
+    // ---- Updater: only GitHub, only the asked-for release, only a file that matches its checksum ----
+    [Test] public static void UpdaterVersions()
+    {
+        Is(Updater.IsNewer("0.21.0", "0.20.0") && Updater.IsNewer("0.10.0", "0.9.9") && Updater.IsNewer("1.0.0", "0.99.99"), "newer");
+        Is(!Updater.IsNewer("0.20.0", "0.20.0") && !Updater.IsNewer("0.19.9", "0.20.0") && !Updater.IsNewer("v0.21.0", "0.20.0") && !Updater.IsNewer("0.21", "0.20.0"), "not newer");
+        Is(Bridge.Parse("{\"type\":\"installUpdate\",\"version\":\"0.21.0\"}") is PageMessage.InstallUpdate { Version: "0.21.0" }, "bridge");
+        Is(Bridge.Parse("{\"type\":\"installUpdate\",\"version\":\"../x\"}") is null && Bridge.Parse("{\"type\":\"installUpdate\"}") is null, "bridge rejects");
+    }
+
+    [Test] public static void UpdaterPicksOnlyExpectedAssets()
+    {
+        const string good = "{\"tag_name\":\"v0.21.0\",\"assets\":[" +
+            "{\"name\":\"BudgetBoard-0.21.0-win-x64.exe\",\"size\":1000,\"browser_download_url\":\"https://github.com/carson0va4/BudgetBoard/releases/download/v0.21.0/BudgetBoard-0.21.0-win-x64.exe\"}," +
+            "{\"name\":\"SHA256SUMS.txt\",\"size\":10,\"browser_download_url\":\"https://github.com/carson0va4/BudgetBoard/releases/download/v0.21.0/SHA256SUMS.txt\"}]}";
+        Is(Updater.PickAssets(good, "0.21.0") is { Size: 1000 }, "good release");
+        Is(Updater.PickAssets(good, "0.22.0") is null, "wrong tag");
+        Is(Updater.PickAssets(good.Replace("https://github.com/carson0va4", "https://evil.example/carson0va4"), "0.21.0") is null, "other host");
+        Is(Updater.PickAssets(good.Replace("\"size\":1000", "\"size\":999999999999"), "0.21.0") is null, "too big");
+        Is(Updater.PickAssets("not json", "0.21.0") is null, "bad json");
+        Is(Updater.ExpectedHash("AB" + new string('c', 62) + "  BudgetBoard-0.21.0-win-x64.exe\r\n", "BudgetBoard-0.21.0-win-x64.exe") == "ab" + new string('c', 62), "hash");
+        Is(Updater.ExpectedHash("abc  BudgetBoard-0.21.0-win-x64.exe", "BudgetBoard-0.21.0-win-x64.exe") is null, "short hash");
+        Is(Updater.IsAllowed(new Uri("https://release-assets.githubusercontent.com/x")) && !Updater.IsAllowed(new Uri("http://github.com/x")) && !Updater.IsAllowed(new Uri("https://github.com.evil.example/x")) && !Updater.IsAllowed(new Uri("https://github.com:8443/x")), "hosts");
+    }
+
+    sealed class FakeGitHub(Func<Uri, HttpResponseMessage> answer) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct) => Task.FromResult(answer(r.RequestUri!));
+    }
+    static HttpResponseMessage Ok(byte[] b) => new(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(b) };
+    static HttpResponseMessage Redirect(string to) { var m = new HttpResponseMessage(System.Net.HttpStatusCode.Found); m.Headers.Location = new Uri(to); return m; }
+
+    static void Fetch(Func<Uri, HttpResponseMessage> answer, string target) =>
+        Updater.FetchAsync(new HttpClient(new FakeGitHub(answer)), "0.21.0", target, null, CancellationToken.None).GetAwaiter().GetResult();
+
+    [Test] public static void UpdaterDownloadsAndChecks()
+    {
+        var exe = System.Text.Encoding.ASCII.GetBytes("pretend new app");
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(exe)).ToLowerInvariant();
+        var release = "{\"tag_name\":\"v0.21.0\",\"assets\":[{\"name\":\"BudgetBoard-0.21.0-win-x64.exe\",\"size\":" + exe.Length + ",\"browser_download_url\":\"https://github.com/carson0va4/BudgetBoard/releases/download/v0.21.0/BudgetBoard-0.21.0-win-x64.exe\"}," +
+            "{\"name\":\"SHA256SUMS.txt\",\"size\":10,\"browser_download_url\":\"https://github.com/carson0va4/BudgetBoard/releases/download/v0.21.0/SHA256SUMS.txt\"}]}";
+        HttpResponseMessage Good(Uri u, string sums) => u.Host == "api.github.com" ? Ok(System.Text.Encoding.UTF8.GetBytes(release))
+            : u.Host == "github.com" ? Redirect("https://release-assets.githubusercontent.com/f" + u.AbsolutePath.Split('/')[^1])
+            : u.AbsolutePath.EndsWith("SHA256SUMS.txt", StringComparison.Ordinal) ? Ok(System.Text.Encoding.ASCII.GetBytes(sums)) : Ok(exe);
+        var dir = TempDir(); var target = Path.Combine(dir, "new.exe");
+
+        Fetch(u => Good(u, hash + "  BudgetBoard-0.21.0-win-x64.exe\r\n"), target);
+        Is(File.ReadAllText(target) == "pretend new app", "downloaded and checked");
+        File.Delete(target);
+
+        var failed = false;
+        try { Fetch(u => Good(u, new string('0', 64) + "  BudgetBoard-0.21.0-win-x64.exe"), target); } catch (UpdateException) { failed = true; }
+        Is(failed && !File.Exists(target) && !File.Exists(target + ".part"), "wrong checksum: nothing kept");
+
+        failed = false;
+        try { Fetch(u => u.Host == "github.com" ? Redirect("https://evil.example/x") : Good(u, hash + "  BudgetBoard-0.21.0-win-x64.exe"), target); } catch (UpdateException) { failed = true; }
+        Is(failed && !File.Exists(target), "redirect away from GitHub is refused");
+    }
+
+    [Test] public static void UpdaterSwapsAndPutsBackOnFailure()
+    {
+        var dir = TempDir(); var running = Path.Combine(dir, "BudgetBoard.exe"); var fresh = Path.Combine(dir, "fresh.exe");
+        File.WriteAllText(running, "old"); File.WriteAllText(fresh, "new");
+        Updater.Swap(running, fresh);
+        Is(File.ReadAllText(running) == "new" && File.ReadAllText(running + ".old") == "old" && !File.Exists(fresh), "swapped");
+        Updater.CleanUp(running); Is(!File.Exists(running + ".old"), "cleaned up");
+        var threw = false;
+        try { Updater.Swap(running, Path.Combine(dir, "missing.exe")); } catch (FileNotFoundException) { threw = true; }
+        Is(threw && File.ReadAllText(running) == "new", "original put back when the new file can't be copied");
+    }
 }

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Net.Http;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Interop;
@@ -38,6 +39,9 @@ public partial class MainWindow : Window
     bool _closeConfirmed;
     bool _closing;
     bool _dark;
+    bool _updating;
+    // Updates follow redirects themselves so every hop can be checked (see Updater.AllowedHosts).
+    static readonly HttpClient UpdateHttp = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMinutes(15) };
 
     public MainWindow()
     {
@@ -254,6 +258,7 @@ public partial class MainWindow : Window
                 case PageMessage.MoveFile: await MoveFileAsync(); break;
                 case PageMessage.OpenFile: OpenFile(); break;
                 case PageMessage.Export x: Export(x); break;
+                case PageMessage.InstallUpdate u: await InstallUpdateAsync(u.Version); break;
                 default: break; // unknown or invalid: ignored
             }
         }
@@ -400,6 +405,42 @@ public partial class MainWindow : Window
         _settings.Maximized = WindowState == WindowState.Maximized;
         try { _settings.Save(SettingsPath); }
         catch (DataFileException) { /* settings are a convenience; the data file is what matters */ }
+    }
+
+    // ---------- Updating: download, check, swap the exe, restart ----------
+
+    async Task InstallUpdateAsync(string version)
+    {
+        if (_updating) return;
+        if (!Updater.IsNewer(version, _version)) { Post(Bridge.UpdateStatus("failed", 0, "You already have version " + _version + ".")); return; }
+        var exe = Environment.ProcessPath;
+        if (exe is null || !exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(exe).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase))
+        { Post(Bridge.UpdateStatus("failed", 0, "This copy of Budget Board can't update itself. Download the new version from the release page.")); return; }
+        _updating = true;
+        var dir = Path.Combine(LocalDir, "Updates"); Directory.CreateDirectory(dir);
+        var target = Path.Combine(dir, Updater.ExeName(version));
+        try
+        {
+            Post(Bridge.UpdateStatus("downloading", 0));
+            var last = -1.0;
+            var progress = new Progress<double>(p => { if (p - last >= 0.02 || p >= 1) { last = p; Post(Bridge.UpdateStatus("downloading", p)); } });
+            await Updater.FetchAsync(UpdateHttp, version, target, progress, CancellationToken.None);
+            Post(Bridge.UpdateStatus("installing", 1));
+            try { Updater.Swap(exe, target); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Post(Bridge.UpdateStatus("failed", 0, "The new version downloaded and checked out, but Windows won't let Budget Board replace itself in " + Path.GetDirectoryName(exe) +
+                    ". It's saved in " + dir + " (opening that folder now): close Budget Board and use it in place of this one."));
+                Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + target + "\"") { UseShellExecute = false });
+                return;
+            }
+            Post(Bridge.UpdateStatus("restarting", 1));
+            ((App)Application.Current).RestartAfterExit = exe;
+            Close();  // saves anything waiting first (see OnClosing), then App.OnExit starts the new version
+        }
+        catch (UpdateException ex) { Post(Bridge.UpdateStatus("failed", 0, ex.Message)); }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { Post(Bridge.UpdateStatus("failed", 0, "Couldn't reach GitHub. Check your internet connection and try again.")); }
+        finally { _updating = false; }
     }
 
     // ---------- Closing: let the page save anything still waiting ----------

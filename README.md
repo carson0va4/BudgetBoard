@@ -42,6 +42,8 @@ It needs the Microsoft Edge WebView2 Runtime, which comes with Windows 11 and al
 
 The data file is plain JSON, written safely through a temporary file. If it's ever unreadable, the app moves it aside rather than overwriting it.
 Nothing about your budget is sent anywhere. The app makes two kinds of internet request: two fonts (without a connection it uses Windows' own font), and once a day it asks GitHub for the latest version number so it can tell you about updates. Turn that off in Preferences → Your data → Updates.
+
+**Updating.** When a new version is out, the Windows app shows a banner with **Update now**. It downloads the new app from this project's GitHub release (and nowhere else), checks it against the release's `SHA256SUMS.txt`, saves your data, swaps itself for the new version in the same folder (so shortcuts keep working) and restarts. Your data file and backups aren't touched. If Windows won't let it replace itself (for example in Program Files), it leaves the checked download in `%LOCALAPPDATA%\Budget Board\Updates` and opens that folder.
 The HTML version saves to a data file you choose and asks to reconnect to it once per visit.
 
 **Super figures are general information, not financial advice.** They were checked on 18 Nov 2026 (contribution caps change each July). See `SUPER_FACTS` in `ui/logic.js`.

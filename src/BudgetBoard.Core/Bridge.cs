@@ -14,6 +14,7 @@ public abstract record PageMessage
     public sealed record MoveFile : PageMessage;
     public sealed record OpenFile : PageMessage;
     public sealed record Export(ExportKind Kind, string Data) : PageMessage;
+    public sealed record InstallUpdate(string Version) : PageMessage;
 }
 
 public enum ExportKind { Csv, Json }
@@ -40,6 +41,11 @@ public static class Bridge
                 case "reveal": return new PageMessage.Reveal();
                 case "moveFile": return new PageMessage.MoveFile();
                 case "openFile": return new PageMessage.OpenFile();
+                case "installUpdate":
+                {
+                    var v = String(root, "version", 20);
+                    return Updater.IsVersion(v) ? new PageMessage.InstallUpdate(v!) : null;
+                }
                 case "save":
                 {
                     var data = String(root, "json", DataStore.MaxChars);
@@ -80,6 +86,8 @@ public static class Bridge
     public static string Exported(string path) => JsonSerializer.Serialize(new { type = "exported", path });
     public static string Error(string message) => JsonSerializer.Serialize(new { type = "error", message });
     public static string Flush() => JsonSerializer.Serialize(new { type = "flush" });
+    /// <summary>Update progress: stage is downloading, checking, installing, restarting or failed.</summary>
+    public static string UpdateStatus(string stage, double progress = 0, string? message = null) => JsonSerializer.Serialize(new { type = "updateStatus", stage, progress = Math.Round(progress, 3), message });
 
     public static string ExportFileName(ExportKind kind, DateTime today) =>
         (kind == ExportKind.Csv ? "budget-transactions-" : "budget-board-backup-") + today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + (kind == ExportKind.Csv ? ".csv" : ".json");

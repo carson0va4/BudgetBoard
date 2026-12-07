@@ -109,7 +109,9 @@
         fileError = isStr(m.error, 600) && m.error ? m.error : null;
         if (m.data) adoptFileData(m.data, true);
         else { const local = loadLocal(); if (local && !local.isExample) { state = local; sortTx(); hostSave(); } }
-        applyAccent(); render(); if (fileError) toast(fileError); break;
+        applyAccent(); render(); if (fileError) toast(fileError);
+        { const was = lsGet('budgetboard.lastVersion'); if (was && L.compareVersions(APP_VERSION, was) > 0 && !fileError) toast('Updated to Budget Board ' + APP_VERSION + '. Everything’s where you left it.'); lsSet('budgetboard.lastVersion', APP_VERSION); }
+        break;
       }
       case 'saved': fileError = m.ok === true ? null : (isStr(m.error, 600) ? m.error : 'Couldn’t save the data file.'); setChip(); break;
       case 'fileChanged': {
@@ -122,6 +124,11 @@
       case 'windowsAccent': if (validHex(m.hex)) { desktop.windowsAccent = m.hex; if (lsGet(LS.accentMode) === 'windows') { applyAccent(); render(); } } break;
       case 'exported': if (isStr(m.path, 1024)) toast('Saved ' + m.path); break;
       case 'error': if (isStr(m.message, 600)) toast(m.message); break;
+      case 'updateStatus': {
+        if (!['downloading', 'installing', 'restarting', 'failed'].includes(m.stage)) return;
+        update.install = { stage: m.stage, progress: typeof m.progress === 'number' && m.progress >= 0 && m.progress <= 1 ? m.progress : 0, message: isStr(m.message, 600) ? m.message : '' };
+        refreshUpdateBanner(); break;
+      }
       case 'flush': clearTimeout(saveTimer); if (desktop.dirty) hostSave(); HOST.postMessage({ type: 'flushed' }); break;
       default: break;
     }
@@ -1350,7 +1357,7 @@
   const RELEASES_URL = 'https://github.com/carson0va4/BudgetBoard/releases/latest';
   const UPDATE_EVERY_MS = 24 * 60 * 60 * 1000;
   const UPD = { on: 'budgetboard.updateCheck', last: 'budgetboard.updateLast', latest: 'budgetboard.updateLatest', skip: 'budgetboard.updateSkip' };
-  let update = { status: 'idle', latest: null, error: null };
+  let update = { status: 'idle', latest: null, error: null, install: null };
   try { const c = JSON.parse(lsGet(UPD.latest) || 'null'); if (c && /^v?\d+\.\d+\.\d+$/.test(c.tag) && /^https:\/\/github\.com\/carson0va4\/BudgetBoard\/releases\//.test(c.url)) update.latest = c; } catch (e) { /* ignore */ }
   const updatesOn = () => lsGet(UPD.on) !== 'off';
   const newerAvailable = () => update.latest && L.compareVersions(update.latest.tag, APP_VERSION) > 0;
@@ -1372,12 +1379,37 @@
     finally { clearTimeout(timer); }
     render();
   }
+  // The Windows app can update itself: it downloads the release from GitHub, checks it against the
+  // release's SHA256SUMS, swaps the exe and restarts. The page only asks; the app decides what to download.
+  function installUpdate() {
+    if (!HOST || !newerAvailable()) return;
+    update.install = { stage: 'downloading', progress: 0 }; refreshUpdateBanner();
+    HOST.postMessage({ type: 'installUpdate', version: update.latest.tag.replace(/^v/, '') });
+  }
+  const INSTALL_TEXT = { downloading: 'Downloading', installing: 'Checking and installing', restarting: 'Saving and restarting' };
   function updateBanner() {
-    if (!newerAvailable() || lsGet(UPD.skip) === update.latest.tag) return null;
-    const v = update.latest.tag.replace(/^v/, '');
-    return el('div', { class: 'banner update', role: 'note' },
-      el('p', null, el('b', { text: 'Budget Board ' + v + ' is out. ' }), HOST ? 'Download the new BudgetBoard.exe from the release page and use it in place of this one. Your data stays where it is.' : 'Download the new BudgetBoard.html from the release page and use it in place of this one. Your data stays where it is.'),
-      el('div', { class: 'top-actions' }, btn('Not now', () => { lsSet(UPD.skip, update.latest.tag); render(); }, 'ghost'), el('a', { class: 'btn primary', href: update.latest.url, target: '_blank', rel: 'noopener noreferrer', text: 'See what’s new' })));
+    const ins = update.install;
+    if (!ins && (!newerAvailable() || lsGet(UPD.skip) === update.latest.tag)) return null;
+    const v = update.latest ? update.latest.tag.replace(/^v/, '') : '';
+    const notes = update.latest ? el('a', { class: 'btn ghost', href: update.latest.url, target: '_blank', rel: 'noopener noreferrer', text: 'See what’s new' }) : null;
+    if (ins && ins.stage !== 'failed') {
+      const pct = Math.round((ins.progress || 0) * 100);
+      return el('div', { class: 'banner update', role: 'status', id: 'updBanner' },
+        el('p', null, el('b', { text: INSTALL_TEXT[ins.stage] + ' Budget Board ' + v + '…' }), ins.stage === 'downloading' ? ' ' + pct + '%' : ins.stage === 'restarting' ? ' Your data is saved first, then the new version opens.' : ''),
+        el('div', { class: 'meter ok upd-meter', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(ins.stage === 'downloading' ? pct : 100) }, el('i', { style: 'width:' + (ins.stage === 'downloading' ? pct : 100) + '%' })));
+    }
+    if (ins && ins.stage === 'failed') {
+      return el('div', { class: 'banner update', role: 'alert', id: 'updBanner' },
+        el('p', null, el('b', { text: 'The update didn’t finish. ' }), ins.message || 'Something went wrong.', ' Nothing was changed.'),
+        el('div', { class: 'top-actions' }, btn('Not now', () => { update.install = null; if (update.latest) lsSet(UPD.skip, update.latest.tag); render(); }, 'ghost'), notes, newerAvailable() ? btn('Try again', installUpdate, 'primary') : null));
+    }
+    return el('div', { class: 'banner update', role: 'note', id: 'updBanner' },
+      el('p', null, el('b', { text: 'Budget Board ' + v + ' is out. ' }), HOST ? 'Update now downloads it from GitHub, checks it, and restarts the app. Your data and backups stay where they are.' : 'Download the new BudgetBoard.html from the release page and use it in place of this one. Your data stays where it is.'),
+      el('div', { class: 'top-actions' }, btn('Not now', () => { lsSet(UPD.skip, update.latest.tag); render(); }, 'ghost'), notes, HOST ? btn('Update now', installUpdate, 'primary') : null));
+  }
+  function refreshUpdateBanner() {
+    const old = document.getElementById('updBanner'); const next = updateBanner();
+    if (old) { if (next) old.replaceWith(next); else old.remove(); } else render();
   }
   function updatePref() {
     const on = updatesOn();
@@ -1385,6 +1417,7 @@
     const status = update.status === 'checking' ? 'Checking…' : update.status === 'error' ? 'Couldn’t check: ' + update.error + '.' : update.latest ? (newerAvailable() ? 'Version ' + update.latest.tag.replace(/^v/, '') + ' is available.' : 'You’re up to date.') : 'Not checked yet.';
     return [el('label', { class: 'check' }, box, el('span', { text: 'Check for updates once a day' })), btn('Check now', () => checkForUpdate(true), 'small'),
       el('span', { class: 'muted small', text: status }),
+      newerAvailable() && HOST ? btn('Update now', installUpdate, 'small primary') : null,
       newerAvailable() ? el('a', { class: 'small', href: update.latest.url, target: '_blank', rel: 'noopener noreferrer', text: 'Open the release page' }) : null];
   }
 
@@ -1917,7 +1950,7 @@
         pref('Restore', 'Load a backup file. It’s read on this PC and replaces what’s here (you can undo).', btn('Choose backup file…', () => fileIn.click(), 'small'), fileIn),
         pref('Import', 'Bring in a CSV from your bank, with every row categorised for you to check.', btn('Import CSV…', () => goto('import'), 'small')),
         pref('Transactions', 'For spreadsheets.', btn('Copy as CSV', copyCSV, 'small'), btn('Download CSV', () => saveFile('budget-transactions-' + today() + '.csv', L.toCSV(state)), 'small')),
-        pref('Updates', 'Asks GitHub for the latest version number. Nothing about your budget is sent.', ...updatePref()),
+        pref('Updates', HOST ? 'Asks GitHub for the latest version number. Update now downloads the new app from GitHub and checks it before installing. Nothing about your budget is sent.' : 'Asks GitHub for the latest version number. Nothing about your budget is sent.', ...updatePref()),
         pref('About', null, el('span', { class: 'muted', text: 'Budget Board ' + APP_VERSION + (HOST ? ' · Windows app' : ' · browser version') }), el('a', { href: 'https://github.com/carson0va4/BudgetBoard/releases', target: '_blank', rel: 'noopener noreferrer', class: 'small', text: 'Releases and changes' })),
         pref('Start over', null, btn('Load example data', () => commit((s) => { Object.assign(s, L.exampleState(today())); }, 'Example data loaded'), 'small'), erase)));
   }
