@@ -8,6 +8,12 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.26.2] - 2026-12-07
+
+### Fixed
+- In popup forms, boxes side by side no longer stretch when the one next to them grows. A hint under one box (like "Blank means no limit") or opening **+ New category…** used to make the neighbouring box (such as Used for or Date) grow tall.
+- The new-category box's first choice reads "A main category" instead of a longer label that was cut off.
+
 ## [0.26.1] - 2026-12-07
 
 ### Added
@@ -312,6 +318,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.26.2]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.26.2
 [0.26.1]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.26.1
 [0.26.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.26.0
 [0.25.1]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.25.1

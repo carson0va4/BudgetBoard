@@ -296,7 +296,7 @@
     let prev = select.value;
     const name = el('input', { type: 'text', placeholder: 'New category name', 'aria-label': 'New category name', maxlength: '40' });
     const parents = state.categories.filter((c) => !c.parentId && (c.kind === 'spend' || c.kind === 'income'));
-    const inside = el('select', { 'aria-label': 'Inside' }, [el('option', { value: '', text: 'Not inside another category' })].concat(parents.map((c) => el('option', { value: c.id, text: 'Inside ' + c.name }))));
+    const inside = el('select', { 'aria-label': 'Main category, or inside which category', title: 'Pick a category to make this a subcategory of it' }, [el('option', { value: '', text: 'A main category' })].concat(parents.map((c) => el('option', { value: c.id, text: 'Inside ' + c.name }))));
     const msg = el('small', { class: 'form-error' });
     const box = el('div', { class: 'newcat-box', hidden: true }, el('div', { class: 'newcat-row' }, name, inside), msg,
       el('div', { class: 'newcat-row' }, el('span', { class: 'spacer' }), el('button', { type: 'button', class: 'btn small ghost', text: 'Cancel', onclick: () => { box.hidden = true; select.value = prev; select.dispatchEvent(new Event('input')); } }),

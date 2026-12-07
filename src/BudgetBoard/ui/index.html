@@ -472,11 +472,11 @@ dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--s
 dialog::backdrop { background: rgb(8 14 13 / .45); }
 .form { padding: 20px 22px; display: grid; gap: 14px; }
 .form h2 { font-size: 20px; }
-.field { display: grid; gap: 5px; font-size: 13.5px; color: var(--ink-2); }
+.field { display: grid; gap: 5px; align-content: start; font-size: 13.5px; color: var(--ink-2); }
 .field small { color: var(--ink-3); font-size: 12.5px; }
 .field input, .field select { width: 100%; font-size: 15px; color: var(--ink); }
 .field input[type="checkbox"] { width: auto; }
-.field-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.field-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
 .check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
 .form-error { color: var(--bad); font-size: 13.5px; min-height: 0; }
 .form-error:empty { display: none; }
@@ -1878,7 +1878,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
 (() => {
   'use strict';
   const L = BudgetLogic;
-  const APP_VERSION = '0.26.1';  // filled in from Directory.Build.props by ui/build.py
+  const APP_VERSION = '0.26.2';  // filled in from Directory.Build.props by ui/build.py
 
   // ---- Tweakable constants ----
   const TEAL = '#0e7f81';               // default accent (custom accent overrides it)
@@ -2172,7 +2172,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     let prev = select.value;
     const name = el('input', { type: 'text', placeholder: 'New category name', 'aria-label': 'New category name', maxlength: '40' });
     const parents = state.categories.filter((c) => !c.parentId && (c.kind === 'spend' || c.kind === 'income'));
-    const inside = el('select', { 'aria-label': 'Inside' }, [el('option', { value: '', text: 'Not inside another category' })].concat(parents.map((c) => el('option', { value: c.id, text: 'Inside ' + c.name }))));
+    const inside = el('select', { 'aria-label': 'Main category, or inside which category', title: 'Pick a category to make this a subcategory of it' }, [el('option', { value: '', text: 'A main category' })].concat(parents.map((c) => el('option', { value: c.id, text: 'Inside ' + c.name }))));
     const msg = el('small', { class: 'form-error' });
     const box = el('div', { class: 'newcat-box', hidden: true }, el('div', { class: 'newcat-row' }, name, inside), msg,
       el('div', { class: 'newcat-row' }, el('span', { class: 'spacer' }), el('button', { type: 'button', class: 'btn small ghost', text: 'Cancel', onclick: () => { box.hidden = true; select.value = prev; select.dispatchEvent(new Event('input')); } }),
