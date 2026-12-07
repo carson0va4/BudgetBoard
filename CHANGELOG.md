@@ -8,6 +8,14 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-07
+
+### Fixed
+- Overview widgets now lay themselves out by their own size rather than the window's.
+  - The Money in and out figures move to two columns when the widget is a third of the page wide (or narrower), and one column at a quarter.
+  - Big numbers shrink to fit, and labels wrap instead of running out of their boxes.
+- The Super widget's figures no longer overlap at narrow widths, and the home loan's figures and widget headings wrap when space is tight.
+
 ## [0.21.0] - 2026-12-07
 
 ### Added
@@ -239,6 +247,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.21.1]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.21.1
 [0.21.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.21.0
 [0.20.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.20.0
 [0.19.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.19.0

@@ -332,6 +332,19 @@ button.cal-day:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .dash-resize { position: absolute; right: 4px; bottom: 20px; width: 22px; height: 22px; border: 0; padding: 0; border-radius: 6px; cursor: nwse-resize; touch-action: none; z-index: 2;
   background: linear-gradient(135deg, transparent 50%, var(--accent) 50%, var(--accent) 60%, transparent 60%, transparent 70%, var(--accent) 70%, var(--accent) 80%, transparent 80%); }
 @media (max-width: 900px) { .dash-item { grid-column: 1 / -1 !important; } }
+/* Widgets lay themselves out by their own width, not the window's. */
+.dash-item { container: widget / inline-size; }
+.dash-item .tile { min-width: 0; }
+.dash-item .tile .label, .dash-item .tile .note { overflow-wrap: anywhere; }
+.dash-item .tile .value { overflow-wrap: anywhere; line-height: 1.15; }
+@container widget (max-width: 760px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .tile .value { font-size: clamp(18px, 6.2cqi, 26px); } .period-bar { gap: 8px; } }
+@container widget (max-width: 420px) { .card-head { flex-wrap: wrap; row-gap: 8px; } .card-head > div:first-child { min-width: 0; flex: 1 1 160px; } }
+@container widget (max-width: 760px) { .super-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container widget (max-width: 300px) { .super-strip, .kv { grid-template-columns: minmax(0, 1fr); } }
+.dash-item .super-strip > div, .dash-item .kv > div { min-width: 0; overflow-wrap: anywhere; }
+.dash-item .big { font-size: clamp(24px, 11cqi, 40px); overflow-wrap: anywhere; }
+.dash-item .big-sm { font-size: clamp(18px, 7.5cqi, 26px); overflow-wrap: anywhere; }
+@container widget (max-width: 330px) { .tiles { grid-template-columns: minmax(0, 1fr); } .tile .value { font-size: clamp(20px, 9cqi, 26px); } .period-bar .seg button { padding-left: 8px; padding-right: 8px; } }
 .upd-meter { flex: 1 1 200px; max-width: 320px; align-self: center; }
 .period-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .chip-filter { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 12px; border-radius: 999px; background: var(--accent-soft, rgba(20,160,150,.14)); border: 1px solid var(--accent); font-size: 13px; }
@@ -1694,7 +1707,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
 (() => {
   'use strict';
   const L = BudgetLogic;
-  const APP_VERSION = '0.21.0';  // filled in from Directory.Build.props by ui/build.py
+  const APP_VERSION = '0.21.1';  // filled in from Directory.Build.props by ui/build.py
 
   // ---- Tweakable constants ----
   const TEAL = '#0e7f81';               // default accent (custom accent overrides it)
