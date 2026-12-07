@@ -564,6 +564,7 @@
         { id: 'source', label: 'Show', type: 'select', value: spec ? spec.source : 'categoryTrend', options: Object.entries(L.CHART_SOURCES).map(([k, s]) => ({ value: k, label: s.label })) },
         [{ id: 'type', label: 'Chart type', type: 'select', value: spec ? spec.type : 'line', options: [] },
           { id: 'months', label: 'Period', type: 'select', value: spec ? spec.months : 6, options: PERIODS }],
+        { id: 'subs', label: 'Show subcategories as their own bars', type: 'checkbox', value: spec ? !!spec.subs : false },
         { id: 'title', label: 'Title (optional)', value: spec ? spec.title : '' },
       ],
       submit: spec ? 'Save' : 'Add chart',
@@ -573,11 +574,12 @@
           const src = L.CHART_SOURCES[inp.source.value]; const cur = inp.type.value || (spec && spec.type);
           inp.type.replaceChildren(...src.types.map((t) => { const o = el('option', { value: t, text: TYPE_LABELS[t] }); if (t === cur) o.selected = true; return o; }));
           inp.months.disabled = !src.period;
+          inp.subs.disabled = !src.subs; inp.subs.closest('label').hidden = !src.subs;
         };
         inp.source.addEventListener('change', sync); sync();
       },
       onSubmit: (v) => {
-        const row = { title: v.title.slice(0, 60), source: v.source, type: v.type, months: Number(v.months) || 6 };
+        const row = { title: v.title.slice(0, 60), source: v.source, type: v.type, months: Number(v.months) || 6, subs: !!(v.subs && L.CHART_SOURCES[v.source].subs) };
         if (spec) commit((s) => Object.assign(s.charts.find((x) => x.id === spec.id), row), 'Chart updated', { noUndo: true });
         else commit((s) => s.charts.push(Object.assign({ id: uid() }, row)), 'Chart added to Overview');
       },
@@ -590,6 +592,11 @@
   function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
   const slotColor = (slot) => (slot === -1 ? css('--ink-4') : slot ? css('--s' + slot) : css('--s-other'));
   function alpha(hex, a) { const m = /^#([0-9a-f]{6})$/i.exec(hex); if (!m) return hex; const n = parseInt(m[1], 16); return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; }
+  const hasSubcats = () => state.categories.some((c) => c.parentId && cat(c.parentId));
+  // Subcategories are drawn as lighter steps of their main category's colour (mixed toward the card colour).
+  function mixHex(a, b, t) { const p = (h) => { const m = /^#([0-9a-f]{6})$/i.exec(h); return m ? [0, 8, 16].map((k) => (parseInt(m[1], 16) >> (16 - k)) & 255) : null; }; const x = p(a), y = p(b); if (!x || !y) return a; return '#' + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join(''); }
+  const SHADE_STEPS = [0, 0.35, 0.55, 0.68, 0.76];
+  const shadeColor = (hex, n) => (n ? mixHex(hex, css('--surface'), SHADE_STEPS[Math.min(n, SHADE_STEPS.length - 1)]) : hex);
   function chartTitle(spec) {
     if (spec.title) return spec.title;
     return L.CHART_SOURCES[spec.source].label;
@@ -600,9 +607,10 @@
     if (spec.source === 'superProjection') return 'Dashed lines show returns 2% lower and higher' + (spec.real === false ? '' : ', and ASFA’s comfortable lump sum');
     if (spec.source === 'superHistory') return '';
     if (spec.source === 'monthCompare') return 'Grey bar is the month before; coloured bar is this month';
-    if (spec.source === 'categoryTrend') return (PERIODS.find((p) => p.value === spec.months) || { label: 'Last ' + spec.months + ' months' }).label + ' · top 5, excluding the home loan';
+    if (spec.source === 'categoryTrend') return (PERIODS.find((p) => p.value === spec.months) || { label: 'Last ' + spec.months + ' months' }).label + ' · top 5' + (spec.subs && hasSubcats() ? ' with subcategories' : '') + ', excluding the home loan';
     const sub = src.period ? (PERIODS.find((p) => p.value === spec.months) || { label: 'Last ' + spec.months + ' months' }).label : src.label;
-    return sub === chartTitle(spec) ? '' : sub;
+    const out = sub === chartTitle(spec) ? '' : sub;
+    return spec.subs && src.subs && hasSubcats() ? (out ? out + ' · ' : '') + 'subcategories shown' : out;
   }
   function chartCard(spec, opts) {
     const data = L.chartData(state, spec, today());
@@ -612,7 +620,10 @@
     if (allZero) box.append(el('p', { class: 'chart-msg', text: (data && data.empty) || 'Nothing to chart yet. Add some transactions and this fills in.' }));
     else { const canvas = el('canvas', { role: 'img', 'aria-label': chartTitle(spec) }); box.append(canvas); pending.push({ canvas, spec, data, box }); }
     const head = el('div', { class: 'card-head' }, el('div', null, el('h3', { text: chartTitle(spec) }), el('div', { class: 'sub', text: chartSub(spec) })),
-      opts && opts.fixed ? null : el('div', { class: 'top-actions' }, el('button', { class: 'btn ghost small', type: 'button', text: 'Edit', onclick: () => chartForm(spec) })));
+      opts && opts.fixed ? null : el('div', { class: 'top-actions' },
+        L.CHART_SOURCES[spec.source].subs && hasSubcats() && state.charts.some((c) => c.id === spec.id) ? el('button', { class: 'btn ghost small', type: 'button', 'aria-pressed': spec.subs ? 'true' : 'false', title: spec.subs ? 'Fold subcategories back into their main category' : 'Show each subcategory as its own bar', text: spec.subs ? 'Combine subcategories' : 'Split subcategories',
+          onclick: () => commit((st) => { const c = st.charts.find((x) => x.id === spec.id); if (c) c.subs = !c.subs; }, null, { noUndo: true }) }) : null,
+        el('button', { class: 'btn ghost small', type: 'button', text: 'Edit', onclick: () => chartForm(spec) })));
     const card = el('section', { class: 'card' }, head, box);
     if (!allZero) card.append(tableView(data, spec));
     return card;
@@ -638,9 +649,9 @@
     for (const p of pending) {
       const { spec, data } = p; const t = spec.type; const isLoan = spec.source === 'loanForecast';
       const tick = (v) => (Math.abs(v) >= 10000 ? money(v, 'compact') : money(v, 'whole'));
-      const per = data.perPoint ? data.perPoint.map(slotColor) : null;
+      const per = data.perPoint ? data.perPoint.map((sl, i) => shadeColor(slotColor(sl), data.perPointShade ? data.perPointShade[i] : 0)) : null;
       const datasets = data.series.map((s, i) => {
-        const c = slotColor(s.slot);
+        const c = shadeColor(slotColor(s.slot), s.shade || 0);
         const usePer = per && (data.perPointSeries == null ? true : data.perPointSeries === i);
         const lc = s.dash && s.slot === -1 ? css('--ink-3') : c;
         if (t === 'line') return { label: s.name, data: s.values, borderColor: lc, borderDash: s.dash ? [6, 4] : undefined, backgroundColor: data.series.length === 1 || s.fill ? alpha(lc, 0.12) : lc, fill: data.series.length === 1 || s.fill ? 'origin' : false, borderWidth: s.thin ? 1.5 : 2, tension: 0.25, pointRadius: 0, pointHoverRadius: 5, pointHitRadius: 12, pointBackgroundColor: c, pointBorderColor: surface, pointBorderWidth: 2, spanGaps: false };
@@ -1753,8 +1764,47 @@
     for (const g of out) g.rules.sort((a, b) => a.pattern.localeCompare(b.pattern));
     return out;
   }
+  // Rules that also catch shops you've put in other categories (worked out once per redraw of the card).
+  let broadCache = [];
+  function broadReview() {
+    const dlg = $('dlg');
+    const shopList = (list, withCat) => el('ul', { class: 'broad-shops' }, list.slice(0, 4).map((g) => el('li', null, el('span', { class: 'broad-shop', text: g.example }), g.count > 1 ? el('span', { class: 'muted', text: ' ×' + g.count }) : null, withCat ? el('span', { class: 'broad-cat' }, ' → ', catLabel(g.categoryId)) : null)),
+      list.length > 4 ? el('li', { class: 'muted', text: 'and ' + (list.length - 4) + ' more' }) : null);
+    const act = (fn, msg) => { commit(fn, null); toast(msg, lastUndo); draw(); };
+    const draw = () => {
+      broadCache = L.broadRules(state);
+      if (!broadCache.length) { if (dlg.open) dlg.close(); return; }
+      const blocks = broadCache.map((b) => {
+        const r = b.rule; const name = catFull(r.categoryId); const offCount = b.off.reduce((n, g) => n + g.count, 0);
+        const buttons = [];
+        if (b.pattern) buttons.push(btn(b.patternTaken ? 'Use your “' + b.pattern + '” rule instead' : 'Change it to “' + b.pattern + '”', () => act((st) => {
+          const x = st.rules.find((y) => y.id === r.id); if (!x) return;
+          if (st.rules.some((y) => y.id !== r.id && y.pattern === b.pattern)) st.rules = st.rules.filter((y) => y.id !== r.id); else { x.pattern = b.pattern; delete x.keep; }
+        }, b.patternTaken ? 'Removed “' + r.pattern + '”; your “' + b.pattern + '” rule covers ' + name + '.' : '“' + r.pattern + '” is now “' + b.pattern + '”. The other shops keep their categories.'), 'small primary'));
+        if (b.categoryId) buttons.push(btn('Move the rule to ' + catFull(b.categoryId), () => act((st) => { const x = st.rules.find((y) => y.id === r.id); if (x) { x.categoryId = b.categoryId; delete x.keep; } }, '“' + r.pattern + '” now puts shops in ' + catFull(b.categoryId) + '.'), 'small primary'));
+        buttons.push(btn('Edit…', () => { dlg.close(); ruleForm(r); }, 'small'));
+        buttons.push(btn('Keep as is', () => act((st) => { const x = st.rules.find((y) => y.id === r.id); if (x) x.keep = x.pattern; }, 'Kept “' + r.pattern + '”. It won’t be flagged again unless you change it.'), 'small ghost'));
+        return el('section', { class: 'broad-item' },
+          el('div', { class: 'broad-head' }, el('span', { class: 'rule-chip', text: r.pattern }), el('span', { class: 'muted', text: '→' }), catLabel(r.categoryId),
+            el('span', { class: 'muted small broad-count', text: 'decides ' + b.matched + (b.matched === 1 ? ' transaction' : ' transactions') + ', ' + offCount + ' in other categories' })),
+          b.on.length ? el('div', { class: 'broad-part' }, el('div', { class: 'small broad-label', text: 'In ' + name }), shopList(b.on, false)) : el('p', { class: 'small muted', text: 'None of what it catches is in ' + name + '.' }),
+          el('div', { class: 'broad-part' }, el('div', { class: 'small broad-label', text: 'Put somewhere else' }), shopList(b.off, true)),
+          b.pattern ? el('p', { class: 'small muted', text: '“' + b.pattern + '” still catches ' + (b.on[0] ? b.on[0].example : 'it') + ', but none of the shops you put somewhere else.' }) : null,
+          el('div', { class: 'top-actions broad-actions' }, buttons));
+      });
+      dlg.replaceChildren(el('div', { class: 'form broad-form' },
+        el('h2', { id: 'dlgTitle', text: broadCache.length === 1 ? 'A rule that catches other shops' : broadCache.length + ' rules that catch other shops' }),
+        el('p', { class: 'muted small', text: 'These rules match transactions you’ve put in a different category. On the next import, or if you apply rules to all transactions, those would be moved to the rule’s category. Tighten the rule so it only catches the shop you meant, or keep it if that’s fine.' }),
+        el('div', { class: 'broad-list' }, blocks),
+        el('div', { class: 'form-actions' }, el('span', { class: 'spacer' }), el('button', { type: 'button', class: 'btn', text: 'Close', onclick: () => dlg.close() }))));
+      dlg._requestClose = () => dlg.close();
+      if (!dlg.open) dlg.showModal();
+    };
+    draw();
+  }
   function rulesList() {
     const all = state.rules || [];
+    const broad = new Set(broadCache.map((b) => b.rule.id));
     const q = ui.ruleQuery.trim().toLowerCase();
     const groups = ruleGroups(all).map((g) => {
       if (!q) return g;
@@ -1768,10 +1818,10 @@
       const d = el('details', { class: 'rule-group' },
         el('summary', null,
           el('span', { class: 'rule-cat' }, g.id ? catDot(g.id) : el('span', { class: 'dot', 'aria-hidden': 'true' }), el('span', { class: 'rule-name', text: name })),
-          el('span', { class: 'rule-preview', 'aria-hidden': 'true' }, g.rules.map((r) => el('span', { class: 'rule-chip', text: r.pattern }))),
-          el('span', { class: 'rule-count muted small', text: count })),
+          el('span', { class: 'rule-preview', 'aria-hidden': 'true' }, g.rules.map((r) => el('span', { class: 'rule-chip' + (broad.has(r.id) ? ' broad' : ''), text: r.pattern }))),
+          el('span', { class: 'rule-count muted small', text: count + (g.rules.some((r) => broad.has(r.id)) ? ' · ' + g.rules.filter((r) => broad.has(r.id)).length + ' to check' : '') })),
         el('div', { class: 'rule-chips' },
-          g.rules.map((r) => el('button', { type: 'button', class: 'rule-chip', text: r.pattern, title: 'Edit this rule', 'aria-label': 'Edit rule ' + r.pattern + ' (' + name + ')', onclick: () => ruleForm(r) })),
+          g.rules.map((r) => el('button', { type: 'button', class: 'rule-chip' + (broad.has(r.id) ? ' broad' : ''), text: r.pattern, title: broad.has(r.id) ? 'Also catches shops you’ve put in other categories. Click to edit.' : 'Edit this rule', 'aria-label': 'Edit rule ' + r.pattern + ' (' + name + ')' + (broad.has(r.id) ? ', also catches shops in other categories' : ''), onclick: () => ruleForm(r) })),
           el('button', { type: 'button', class: 'rule-chip rule-add', text: '+ Add', title: 'Add a rule for ' + name, 'aria-label': 'Add a rule for ' + name, onclick: () => ruleForm(null, g.id || null) })));
       d.open = q ? true : !!ui.ruleOpen[g.id];
       d.addEventListener('toggle', () => { if (!ui.ruleQuery.trim()) { if (d.open) ui.ruleOpen[g.id] = true; else delete ui.ruleOpen[g.id]; } });
@@ -1782,10 +1832,14 @@
     const rules = state.rules || [];
     const uncategorised = state.transactions.filter((t) => !t.categoryId).length;
     const groups = ruleGroups(rules).length;
+    broadCache = rules.length ? L.broadRules(state) : [];
     const box = el('div', { class: 'rule-list' }, rules.length ? rulesList() : null);
+    const warn = broadCache.length ? el('div', { class: 'rule-warn', role: 'note' }, el('span', { class: 'rule-warn-mark', 'aria-hidden': 'true', text: '!' }),
+      el('span', { text: (broadCache.length === 1 ? '1 rule also catches' : broadCache.length + ' rules also catch') + ' shops you’ve put in other categories.' }), btn('Review', broadReview, 'small')) : null;
     const search = el('input', { type: 'search', class: 'rule-search', placeholder: 'Find a rule, shop or category', value: ui.ruleQuery, 'aria-label': 'Find a rule, shop or category',
       oninput: (e) => { ui.ruleQuery = e.target.value; box.replaceChildren(rulesList()); } });
     return card('Category rules', rules.length + (rules.length === 1 ? ' rule' : ' rules') + (rules.length ? ' in ' + groups + (groups === 1 ? ' category' : ' categories') : '') + '. Imports check these first, then shops you’ve categorised before, then common Australian merchants. Open a category to edit its rules.', btn('+ Add rule', () => ruleForm(), 'small'),
+      warn,
       rules.length ? search : el('p', { class: 'muted small', text: 'No rules yet. They’re made when you change a category during an import, or you can add one.' }),
       box,
       el('div', { class: 'card-foot' }, el('span', { text: uncategorised ? uncategorised + ' transactions have no category.' : '' }),

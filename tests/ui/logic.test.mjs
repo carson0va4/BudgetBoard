@@ -418,3 +418,61 @@ test('removing a home loan repayment puts the principal back, and the due date i
   assert.equal(L.removeRepayment(st, st.transactions.find((t) => !t.loan).id), null);
   assert.equal(L.stepBack('2026-03-31', 'monthly'), '2026-02-28');
 });
+
+test('broad rules: finds rules catching shops in other categories and suggests a tighter pattern', () => {
+  const s = L.emptyState();
+  s.categories.push({ id: 'beauty', name: 'Beauty', kind: 'spend', limit: 0, slot: 7 });
+  s.rules = [{ id: 'r1', pattern: 'body', categoryId: 'health' }, { id: 'r2', pattern: 'coles', categoryId: 'groceries' }, { id: 'r3', pattern: 'kmart', categoryId: 'eating' }];
+  const tx = (id, description, categoryId) => ({ id, date: '2026-11-20', description, amount: -20, categoryId });
+  s.transactions = [
+    tx('a', 'BODY FIT TRAINING HOBART', 'health'), tx('b', 'BODY FIT TRAINING HOBART', 'health'),
+    tx('c', 'THE BODY SHOP HOBART', 'beauty'), tx('d', 'BODYCARE MASSAGE', 'health'),
+    tx('e', 'COLES 0123 KINGSTON', 'groceries'),
+    tx('f', 'KMART 1234 HOBART', 'groceries'), tx('g', 'KMART 9999 GLENORCHY', 'groceries'),
+  ];
+  const b = L.broadRules(s);
+  assert.deepEqual(b.map((x) => x.rule.pattern), ['kmart', 'body']);
+  const body = b.find((x) => x.rule.pattern === 'body');
+  assert.equal(body.matched, 3); // "bodycare" isn't a word match for "body"
+  assert.equal(body.on[0].key, 'body fit training hobart'.split(' ').slice(0, 3).join(' '));
+  assert.equal(body.off[0].categoryId, 'beauty');
+  assert.equal(body.pattern, 'body fit');
+  assert.equal(body.categoryId, null);
+  const kmart = b.find((x) => x.rule.pattern === 'kmart');
+  assert.equal(kmart.pattern, null); // nothing it catches is in Eating out…
+  assert.equal(kmart.categoryId, 'groceries'); // …so suggest the category they're all in
+  // Kept rules are left out until their pattern changes; `keep` survives loading only if it still matches.
+  s.rules[0].keep = 'body';
+  assert.deepEqual(L.broadRules(s).map((x) => x.rule.pattern), ['kmart']);
+  const back = L.normaliseState(JSON.parse(JSON.stringify(s)));
+  assert.equal(back.rules.find((r) => r.id === 'r1').keep, 'body');
+  assert.equal(back.rules.find((r) => r.id === 'r2').keep, undefined);
+  s.rules[0].pattern = 'bod'; s.rules[0].keep = 'body';
+  assert.equal(L.normaliseState(JSON.parse(JSON.stringify(s))).rules.find((r) => r.id === 'r1').keep, undefined);
+});
+
+test('charts can split subcategories out of their main category', () => {
+  const s = L.emptyState();
+  s.categories.push({ id: 'alcohol', name: 'Alcohol', kind: 'spend', limit: 0, slot: s.categories.find((c) => c.id === 'groceries').slot, parentId: 'groceries' });
+  s.categories.push({ id: 'pet', name: 'Pet food', kind: 'spend', limit: 0, slot: s.categories.find((c) => c.id === 'groceries').slot, parentId: 'groceries' });
+  const tx = (id, amount, categoryId) => ({ id, date: '2026-11-10', description: 'x ' + id, amount, categoryId });
+  s.transactions = [tx('a', -100, 'groceries'), tx('b', -60, 'alcohol'), tx('c', -10, 'pet'), tx('d', -120, 'eating')];
+  const whole = L.chartData(s, { source: 'byCategory', type: 'hbar', months: 1 }, TODAY);
+  assert.deepEqual(whole.labels, ['Groceries', 'Eating out']);
+  assert.deepEqual(whole.series[0].values, [170, 120]);
+  const split = L.chartData(s, { source: 'byCategory', type: 'hbar', months: 1, subs: true }, TODAY);
+  assert.deepEqual(split.labels, ['Groceries', 'Groceries › Alcohol', 'Groceries › Pet food', 'Eating out']);
+  assert.deepEqual(split.series[0].values, [100, 60, 10, 120]);
+  assert.deepEqual(split.perPointShade, [0, 1, 2, 0]);
+  assert.deepEqual(split.drill(0, 1).catIds, ['alcohol']);
+  assert.deepEqual(split.drill(0, 0).catIds, ['groceries']); // the main category's own spending only
+  const trend = L.chartData(s, { source: 'categoryTrend', type: 'line', months: 1, subs: true }, TODAY);
+  assert.deepEqual(trend.series.map((x) => x.name), ['Groceries', 'Groceries › Alcohol', 'Groceries › Pet food', 'Eating out']);
+  // A family with spending only in a subcategory: the subcategory is drawn a step lighter.
+  s.transactions = [tx('b', -60, 'alcohol')];
+  assert.deepEqual(L.chartData(s, { source: 'byCategory', type: 'hbar', months: 1, subs: true }, TODAY).perPointShade, [1]);
+  // `subs` is kept only for charts that support it.
+  s.charts = [{ id: 'c1', source: 'byCategory', type: 'hbar', months: 1, subs: true }, { id: 'c2', source: 'cashflow', type: 'bar', months: 6, subs: true }];
+  const n = L.normaliseState(JSON.parse(JSON.stringify(s)));
+  assert.equal(n.charts[0].subs, true); assert.equal(n.charts[1].subs, false);
+});

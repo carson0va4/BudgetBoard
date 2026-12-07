@@ -277,10 +277,10 @@ const BudgetLogic = (() => {
   // ---- Chart data builder: spec → labels + series (no DOM) ----
   const CHART_SOURCES = {
     cashflow: { label: 'Money in vs money out, by month', types: ['bar', 'line'], period: true },
-    byCategory: { label: 'Spending by category', types: ['hbar', 'doughnut'], period: true },
-    categoryTrend: { label: 'Category spending over time', types: ['line', 'stacked'], period: true },
+    byCategory: { label: 'Spending by category', types: ['hbar', 'doughnut'], period: true, subs: true },
+    categoryTrend: { label: 'Category spending over time', types: ['line', 'stacked'], period: true, subs: true },
     budgetVsActual: { label: 'Budget vs spent, this month', types: ['hbar'], period: false },
-    billsByCategory: { label: 'Monthly cost of bills, by category', types: ['hbar', 'doughnut'], period: false },
+    billsByCategory: { label: 'Monthly cost of bills, by category', types: ['hbar', 'doughnut'], period: false, subs: true },
     loanForecast: { label: 'Home loan balance forecast', types: ['line'], period: false },
     superProjection: { label: 'Super projection to retirement (today’s dollars)', types: ['line'], period: false },
     superHistory: { label: 'Super balance from your statements', types: ['line', 'bar'], period: false },
@@ -296,6 +296,21 @@ const BudgetLogic = (() => {
     const months = src.period ? Math.max(1, Math.min(24, spec.months || 6)) : 0;
     const cats = new Map(state.categories.map((c) => [c.id, c]));
     const catName = (id) => (cats.get(id) || { name: 'Uncategorised' }).name;
+    // With spec.subs, subcategories get their own bars ("Groceries › Alcohol"), the main category keeps what
+    // wasn't put in a subcategory, families stay together (biggest family first), and `shade` (0 = main,
+    // 1, 2… = its subcategories) lets the page draw them as lighter steps of the family's colour.
+    const subs = !!(spec.subs && src.subs && state.categories.some((c) => c.parentId && cats.has(c.parentId)));
+    const fullName = (id) => { const c = cats.get(id); if (!c) return 'Uncategorised'; const p = c.parentId ? cats.get(c.parentId) : null; return p ? p.name + ' › ' + c.name : c.name; };
+    const familyRows = (m) => {
+      const fam = new Map();
+      for (const id of Object.keys(m)) { if (!(m[id] > 0)) continue; const top = topCatId(state, id); const f = fam.get(top) || { total: 0, rows: [] }; f.total += m[id]; f.rows.push({ id, name: subs ? fullName(id) : catName(id), value: m[id], slot: catSlot(id), top: id === top }); fam.set(top, f); }
+      const out = [];
+      for (const f of [...fam.values()].sort((a, b) => b.total - a.total)) {
+        f.rows.sort((a, b) => (b.top - a.top) || b.value - a.value);
+        f.rows.forEach((r, i) => { r.shade = f.rows[0].top ? i : i + 1; out.push(r); });
+      }
+      return out;
+    };
     const catSlot = (id) => (cats.get(id) ? cats.get(id).slot : 0);
     if (spec.source === 'cashflow') {
       const cf = cashflow(countable(state), today, months);
@@ -304,21 +319,29 @@ const BudgetLogic = (() => {
         labels: cf.map((m) => m.label), series: [{ name: 'Money in', slot: 1, values: cf.map((m) => m.moneyIn) }, { name: 'Money out', slot: 2, values: cf.map((m) => m.moneyOut) }] };
     }
     if (spec.source === 'byCategory') {
-      const m = spendByCategory(countable(state), periodFrom(today, months), monthBounds(today, 0).to, state);
-      const rows = foldOther(Object.keys(m).map((id) => ({ id, name: catName(id), value: m[id], slot: catSlot(id) })).sort((a, b) => b.value - a.value));
       const from = periodFrom(today, months), to = monthBounds(today, 0).to;
+      if (subs) {
+        const raw = spendByCategory(countable(state), from, to);
+        const rows = familyRows(raw);
+        return { subs: true, drill: (si, i) => ({ from, to, dir: 'out', countable: true, catIds: [rows[i].id] }),
+          labels: rows.map((r) => r.name), perPoint: rows.map((r) => r.slot), perPointShade: rows.map((r) => r.shade), series: [{ name: 'Spent', slot: 1, values: rows.map((r) => r.value) }] };
+      }
+      const m = spendByCategory(countable(state), from, to, state);
+      const rows = foldOther(Object.keys(m).map((id) => ({ id, name: catName(id), value: m[id], slot: catSlot(id) })).sort((a, b) => b.value - a.value));
       const otherIds = Object.keys(m).filter((id) => !(catSlot(id) > 0));
       return { drill: (si, i) => ({ from, to, dir: 'out', countable: true, catIds: familyIds(state, rows[i].id ? [rows[i].id] : otherIds) }),
         labels: rows.map((r) => r.name), perPoint: rows.map((r) => r.slot), series: [{ name: 'Spent', slot: 1, values: rows.map((r) => r.value) }] };
     }
     if (spec.source === 'categoryTrend') {
       const mbs = []; for (let b = months - 1; b >= 0; b--) mbs.push(monthBounds(today, b));
-      const total = spendByCategory(countable(state), mbs[0].from, mbs[mbs.length - 1].to, state);
-      const ids = Object.keys(total).filter((id) => catSlot(id) > 0 && (cats.get(id) || {}).kind !== 'loan').sort((a, b) => total[b] - total[a]).slice(0, 5)
-        .sort((a, b) => catSlot(a) - catSlot(b));
-      const per = mbs.map((mb) => spendByCategory(countable(state), mb.from, mb.to, state));
-      return { drill: (si, i) => ({ from: mbs[i].from, to: mbs[i].to, dir: 'out', countable: true, catIds: familyIds(state, si == null ? ids : [ids[si]]) }),
-        labels: mbs.map((mb) => mb.label), series: ids.map((id) => ({ name: catName(id), slot: catSlot(id), values: per.map((p) => p[id] || 0) })) };
+      const total = spendByCategory(countable(state), mbs[0].from, mbs[mbs.length - 1].to, subs ? undefined : state);
+      let ids = Object.keys(total).filter((id) => catSlot(id) > 0 && (cats.get(id) || {}).kind !== 'loan').sort((a, b) => total[b] - total[a]).slice(0, 5);
+      const shade = {};
+      if (subs) { const ordered = familyRows(Object.fromEntries(ids.map((id) => [id, total[id]]))); ids = ordered.map((r) => r.id); for (const r of ordered) shade[r.id] = r.shade; }
+      else ids.sort((a, b) => catSlot(a) - catSlot(b));
+      const per = mbs.map((mb) => spendByCategory(countable(state), mb.from, mb.to, subs ? undefined : state));
+      return { subs, drill: (si, i) => ({ from: mbs[i].from, to: mbs[i].to, dir: 'out', countable: true, catIds: subs ? (si == null ? ids : [ids[si]]) : familyIds(state, si == null ? ids : [ids[si]]) }),
+        labels: mbs.map((mb) => mb.label), series: ids.map((id) => ({ name: subs ? fullName(id) : catName(id), slot: catSlot(id), shade: shade[id] || 0, values: per.map((p) => p[id] || 0) })) };
     }
     if (spec.source === 'budgetVsActual') {
       const mb = monthBounds(today, 0); const m = spendByCategory(countable(state), mb.from, mb.to, state);
@@ -327,7 +350,8 @@ const BudgetLogic = (() => {
         labels: cs.map((c) => c.name), perPoint: cs.map((c) => c.slot), perPointSeries: 1, series: [{ name: 'Budget', slot: -1, values: cs.map((c) => c.limit) }, { name: 'Spent', slot: 1, values: cs.map((c) => m[c.id] || 0) }] };
     }
     if (spec.source === 'billsByCategory') {
-      const m = {}; for (const b of state.bills) { const k = topCatId(state, b.categoryId); m[k] = round2((m[k] || 0) + monthlyEquivalent(b.amount, b.frequency)); }
+      const m = {}; for (const b of state.bills) { const k = subs ? b.categoryId : topCatId(state, b.categoryId); m[k] = round2((m[k] || 0) + monthlyEquivalent(b.amount, b.frequency)); }
+      if (subs) { const rows = familyRows(m); return { subs: true, labels: rows.map((r) => r.name), perPoint: rows.map((r) => r.slot), perPointShade: rows.map((r) => r.shade), series: [{ name: 'Per month', slot: 1, values: rows.map((r) => r.value) }] }; }
       const rows = foldOther(Object.keys(m).map((id) => ({ name: catName(id), value: m[id], slot: catSlot(id) })).sort((a, b) => b.value - a.value));
       return { labels: rows.map((r) => r.name), perPoint: rows.map((r) => r.slot), series: [{ name: 'Per month', slot: 1, values: rows.map((r) => r.value) }] };
     }
@@ -630,6 +654,36 @@ const BudgetLogic = (() => {
       t.categoryId = r.categoryId; n++;
     }
     return n;
+  }
+  // Rules that also catch shops you've put somewhere else: the rule decides a transaction (longest matching
+  // pattern) but that transaction sits in a different category. Each result says which shops are in the rule's
+  // category and which are elsewhere, plus a tighter pattern (more words of a shop the rule is meant for) that
+  // still catches that shop but none of the others, or, when nothing it catches is in its category, the
+  // category those transactions are in. A rule you chose to keep (`keep` equals its pattern) isn't listed.
+  function broadRules(state) {
+    const cats = new Set(state.categories.map((c) => c.id)); const out = [];
+    const shops = (rows) => { const m = new Map(); for (const t of rows) { const k = merchantKey(t.description) || String(t.description).toLowerCase(); const g = m.get(k) || { key: k, example: t.description, categoryId: t.categoryId, count: 0 }; g.count++; m.set(k, g); } return [...m.values()].sort((a, b) => b.count - a.count || a.key.localeCompare(b.key)); };
+    for (const r of state.rules || []) {
+      if (!cats.has(r.categoryId) || r.keep === r.pattern) continue;
+      const rows = state.transactions.filter((t) => !t.loan && t.categoryId && cats.has(t.categoryId) && wordHas(t.description, r.pattern) && (ruleFor(state, t.description) || {}).id === r.id);
+      const on = rows.filter((t) => t.categoryId === r.categoryId), off = rows.filter((t) => t.categoryId !== r.categoryId);
+      if (!off.length) continue;
+      let pattern = null;
+      const taken = new Set((state.rules || []).filter((x) => x.id !== r.id).map((x) => x.pattern));
+      for (const g of shops(on)) {
+        const words = g.key.split(' ').filter(Boolean);
+        for (let i = 1; i <= words.length && !pattern; i++) {
+          const cand = words.slice(0, i).join(' ');
+          if (cand.length <= r.pattern.length || !cand.includes(r.pattern.split(' ')[0])) continue;
+          if (on.some((t) => wordHas(t.description, cand)) && !off.some((t) => wordHas(t.description, cand))) pattern = cand;
+        }
+        if (pattern) break;
+      }
+      let categoryId = null;
+      if (!on.length) { const n = {}; for (const t of off) n[t.categoryId] = (n[t.categoryId] || 0) + 1; const best = Object.keys(n).sort((a, b) => n[b] - n[a])[0]; if (best && n[best] === off.length) categoryId = best; }
+      out.push({ rule: r, matched: rows.length, on: shops(on), off: shops(off), pattern, patternTaken: !!pattern && taken.has(pattern), categoryId });
+    }
+    return out.sort((a, b) => b.off.reduce((n, g) => n + g.count, 0) - a.off.reduce((n, g) => n + g.count, 0) || a.rule.pattern.localeCompare(b.rule.pattern));
   }
   // Picks a category for one row. Order: your rules, your bills, what you chose before, common merchants, then money in = Income.
   function categorise(state, ctx, description, amount) {
@@ -1041,7 +1095,7 @@ const BudgetLogic = (() => {
 
   function normaliseRules(list, catIds) {
     const seen = new Set();
-    return (Array.isArray(list) ? list : []).filter((r) => r && idOk(r.id) && typeof r.pattern === 'string' && catIds.has(r.categoryId)).map((r) => ({ id: r.id, pattern: r.pattern.toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60), categoryId: r.categoryId }))
+    return (Array.isArray(list) ? list : []).filter((r) => r && idOk(r.id) && typeof r.pattern === 'string' && catIds.has(r.categoryId)).map((r) => { const x = { id: r.id, pattern: r.pattern.toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60), categoryId: r.categoryId }; if (typeof r.keep === 'string' && r.keep === x.pattern) x.keep = x.pattern; return x; })
       .filter((r) => r.pattern.length >= 2 && !seen.has(r.pattern) && seen.add(r.pattern)).slice(0, 1000);
   }
 
@@ -1116,7 +1170,7 @@ const BudgetLogic = (() => {
       return r;
     });
     const charts = (Array.isArray(o.charts) ? o.charts : []).filter((c) => c && idOk(c.id) && CHART_SOURCES[c.source]).slice(0, 24).map((c) => ({
-      id: c.id, title: str(c.title, 60), source: c.source, real: c.real !== false, type: CHART_SOURCES[c.source].types.includes(c.type) ? c.type : CHART_SOURCES[c.source].types[0], months: Math.round(num(c.months, 1, 24)) || 6,
+      id: c.id, title: str(c.title, 60), source: c.source, real: c.real !== false, type: CHART_SOURCES[c.source].types.includes(c.type) ? c.type : CHART_SOURCES[c.source].types[0], months: Math.round(num(c.months, 1, 24)) || 6, subs: c.subs === true && !!CHART_SOURCES[c.source].subs,
     }));
     const su = o.super && typeof o.super === 'object' ? o.super : {};
     const sp = su.profile && typeof su.profile === 'object' ? su.profile : null;
@@ -1233,7 +1287,7 @@ const BudgetLogic = (() => {
     return rows.map((r, i) => r.map((v, j) => (i > 0 && j === 3 ? v : q(v))).join(',')).join('\n');
   }
 
-  return { stepBack, removeRepayment, LAYOUT_WIDTHS, normaliseLayouts, monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
+  return { broadRules, stepBack, removeRepayment, LAYOUT_WIDTHS, normaliseLayouts, monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
     round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, cashflow, budgetStatus, summary,
     nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, cleanMap, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, monthBoundsKey, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, IMPORT_MAX_ROWS, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, superRates, superAge, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, defaultCategories, toCSV };
 })();

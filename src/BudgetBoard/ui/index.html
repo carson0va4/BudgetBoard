@@ -280,6 +280,22 @@ button.rule-chip { cursor: pointer; }
 button.rule-chip:hover, button.rule-chip:focus-visible { border-color: var(--accent); }
 .rule-chip.rule-add { font-family: var(--font-body); color: var(--accent); border-style: dashed; background: none; }
 .rule-empty { padding: 10px 0; }
+.rule-chip.broad { border-color: var(--warn); box-shadow: inset 3px 0 0 var(--warn); }
+.rule-warn { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; margin: 0 0 10px; border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 9%, transparent); border-radius: 8px; font-size: 13.5px; }
+.rule-warn > span:nth-child(2) { flex: 1 1 220px; }
+.rule-warn-mark { width: 18px; height: 18px; border-radius: 50%; background: var(--warn); color: #1d1400; display: grid; place-items: center; font-weight: 700; font-size: 12px; flex: none; }
+.broad-form { max-width: 640px; }
+.broad-list { display: grid; gap: 12px; max-height: min(60vh, 560px); overflow: auto; padding-right: 2px; }
+.broad-item { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; gap: 8px; }
+.broad-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.broad-count { flex-basis: 100%; }
+.broad-label { color: var(--ink-3); margin-bottom: 2px; }
+.broad-shops { margin: 0; padding-left: 18px; font-size: 13.5px; display: grid; gap: 2px; }
+.broad-shop { overflow-wrap: anywhere; }
+.broad-cat { white-space: nowrap; }
+.broad-cat .cat { display: inline-flex; }
+.broad-actions { flex-wrap: wrap; }
+label.check[hidden] { display: none; }
 @container (max-width: 520px) { .rule-group > summary { grid-template-columns: minmax(0, 1fr) auto; } .rule-preview { display: none; } }
 @media (max-width: 600px) { .rule-group > summary { grid-template-columns: minmax(0, 1fr) auto; } .rule-preview { display: none; } }
 .switch-fold { margin-top: 8px; border-top: 1px solid var(--grid); }
@@ -809,10 +825,10 @@ const BudgetLogic = (() => {
   // ---- Chart data builder: spec → labels + series (no DOM) ----
   const CHART_SOURCES = {
     cashflow: { label: 'Money in vs money out, by month', types: ['bar', 'line'], period: true },
-    byCategory: { label: 'Spending by category', types: ['hbar', 'doughnut'], period: true },
-    categoryTrend: { label: 'Category spending over time', types: ['line', 'stacked'], period: true },
+    byCategory: { label: 'Spending by category', types: ['hbar', 'doughnut'], period: true, subs: true },
+    categoryTrend: { label: 'Category spending over time', types: ['line', 'stacked'], period: true, subs: true },
     budgetVsActual: { label: 'Budget vs spent, this month', types: ['hbar'], period: false },
-    billsByCategory: { label: 'Monthly cost of bills, by category', types: ['hbar', 'doughnut'], period: false },
+    billsByCategory: { label: 'Monthly cost of bills, by category', types: ['hbar', 'doughnut'], period: false, subs: true },
     loanForecast: { label: 'Home loan balance forecast', types: ['line'], period: false },
     superProjection: { label: 'Super projection to retirement (today’s dollars)', types: ['line'], period: false },
     superHistory: { label: 'Super balance from your statements', types: ['line', 'bar'], period: false },
@@ -828,6 +844,21 @@ const BudgetLogic = (() => {
     const months = src.period ? Math.max(1, Math.min(24, spec.months || 6)) : 0;
     const cats = new Map(state.categories.map((c) => [c.id, c]));
     const catName = (id) => (cats.get(id) || { name: 'Uncategorised' }).name;
+    // With spec.subs, subcategories get their own bars ("Groceries › Alcohol"), the main category keeps what
+    // wasn't put in a subcategory, families stay together (biggest family first), and `shade` (0 = main,
+    // 1, 2… = its subcategories) lets the page draw them as lighter steps of the family's colour.
+    const subs = !!(spec.subs && src.subs && state.categories.some((c) => c.parentId && cats.has(c.parentId)));
+    const fullName = (id) => { const c = cats.get(id); if (!c) return 'Uncategorised'; const p = c.parentId ? cats.get(c.parentId) : null; return p ? p.name + ' › ' + c.name : c.name; };
+    const familyRows = (m) => {
+      const fam = new Map();
+      for (const id of Object.keys(m)) { if (!(m[id] > 0)) continue; const top = topCatId(state, id); const f = fam.get(top) || { total: 0, rows: [] }; f.total += m[id]; f.rows.push({ id, name: subs ? fullName(id) : catName(id), value: m[id], slot: catSlot(id), top: id === top }); fam.set(top, f); }
+      const out = [];
+      for (const f of [...fam.values()].sort((a, b) => b.total - a.total)) {
+        f.rows.sort((a, b) => (b.top - a.top) || b.value - a.value);
+        f.rows.forEach((r, i) => { r.shade = f.rows[0].top ? i : i + 1; out.push(r); });
+      }
+      return out;
+    };
     const catSlot = (id) => (cats.get(id) ? cats.get(id).slot : 0);
     if (spec.source === 'cashflow') {
       const cf = cashflow(countable(state), today, months);
@@ -836,21 +867,29 @@ const BudgetLogic = (() => {
         labels: cf.map((m) => m.label), series: [{ name: 'Money in', slot: 1, values: cf.map((m) => m.moneyIn) }, { name: 'Money out', slot: 2, values: cf.map((m) => m.moneyOut) }] };
     }
     if (spec.source === 'byCategory') {
-      const m = spendByCategory(countable(state), periodFrom(today, months), monthBounds(today, 0).to, state);
-      const rows = foldOther(Object.keys(m).map((id) => ({ id, name: catName(id), value: m[id], slot: catSlot(id) })).sort((a, b) => b.value - a.value));
       const from = periodFrom(today, months), to = monthBounds(today, 0).to;
+      if (subs) {
+        const raw = spendByCategory(countable(state), from, to);
+        const rows = familyRows(raw);
+        return { subs: true, drill: (si, i) => ({ from, to, dir: 'out', countable: true, catIds: [rows[i].id] }),
+          labels: rows.map((r) => r.name), perPoint: rows.map((r) => r.slot), perPointShade: rows.map((r) => r.shade), series: [{ name: 'Spent', slot: 1, values: rows.map((r) => r.value) }] };
+      }
+      const m = spendByCategory(countable(state), from, to, state);
+      const rows = foldOther(Object.keys(m).map((id) => ({ id, name: catName(id), value: m[id], slot: catSlot(id) })).sort((a, b) => b.value - a.value));
       const otherIds = Object.keys(m).filter((id) => !(catSlot(id) > 0));
       return { drill: (si, i) => ({ from, to, dir: 'out', countable: true, catIds: familyIds(state, rows[i].id ? [rows[i].id] : otherIds) }),
         labels: rows.map((r) => r.name), perPoint: rows.map((r) => r.slot), series: [{ name: 'Spent', slot: 1, values: rows.map((r) => r.value) }] };
     }
     if (spec.source === 'categoryTrend') {
       const mbs = []; for (let b = months - 1; b >= 0; b--) mbs.push(monthBounds(today, b));
-      const total = spendByCategory(countable(state), mbs[0].from, mbs[mbs.length - 1].to, state);
-      const ids = Object.keys(total).filter((id) => catSlot(id) > 0 && (cats.get(id) || {}).kind !== 'loan').sort((a, b) => total[b] - total[a]).slice(0, 5)
-        .sort((a, b) => catSlot(a) - catSlot(b));
-      const per = mbs.map((mb) => spendByCategory(countable(state), mb.from, mb.to, state));
-      return { drill: (si, i) => ({ from: mbs[i].from, to: mbs[i].to, dir: 'out', countable: true, catIds: familyIds(state, si == null ? ids : [ids[si]]) }),
-        labels: mbs.map((mb) => mb.label), series: ids.map((id) => ({ name: catName(id), slot: catSlot(id), values: per.map((p) => p[id] || 0) })) };
+      const total = spendByCategory(countable(state), mbs[0].from, mbs[mbs.length - 1].to, subs ? undefined : state);
+      let ids = Object.keys(total).filter((id) => catSlot(id) > 0 && (cats.get(id) || {}).kind !== 'loan').sort((a, b) => total[b] - total[a]).slice(0, 5);
+      const shade = {};
+      if (subs) { const ordered = familyRows(Object.fromEntries(ids.map((id) => [id, total[id]]))); ids = ordered.map((r) => r.id); for (const r of ordered) shade[r.id] = r.shade; }
+      else ids.sort((a, b) => catSlot(a) - catSlot(b));
+      const per = mbs.map((mb) => spendByCategory(countable(state), mb.from, mb.to, subs ? undefined : state));
+      return { subs, drill: (si, i) => ({ from: mbs[i].from, to: mbs[i].to, dir: 'out', countable: true, catIds: subs ? (si == null ? ids : [ids[si]]) : familyIds(state, si == null ? ids : [ids[si]]) }),
+        labels: mbs.map((mb) => mb.label), series: ids.map((id) => ({ name: subs ? fullName(id) : catName(id), slot: catSlot(id), shade: shade[id] || 0, values: per.map((p) => p[id] || 0) })) };
     }
     if (spec.source === 'budgetVsActual') {
       const mb = monthBounds(today, 0); const m = spendByCategory(countable(state), mb.from, mb.to, state);
@@ -859,7 +898,8 @@ const BudgetLogic = (() => {
         labels: cs.map((c) => c.name), perPoint: cs.map((c) => c.slot), perPointSeries: 1, series: [{ name: 'Budget', slot: -1, values: cs.map((c) => c.limit) }, { name: 'Spent', slot: 1, values: cs.map((c) => m[c.id] || 0) }] };
     }
     if (spec.source === 'billsByCategory') {
-      const m = {}; for (const b of state.bills) { const k = topCatId(state, b.categoryId); m[k] = round2((m[k] || 0) + monthlyEquivalent(b.amount, b.frequency)); }
+      const m = {}; for (const b of state.bills) { const k = subs ? b.categoryId : topCatId(state, b.categoryId); m[k] = round2((m[k] || 0) + monthlyEquivalent(b.amount, b.frequency)); }
+      if (subs) { const rows = familyRows(m); return { subs: true, labels: rows.map((r) => r.name), perPoint: rows.map((r) => r.slot), perPointShade: rows.map((r) => r.shade), series: [{ name: 'Per month', slot: 1, values: rows.map((r) => r.value) }] }; }
       const rows = foldOther(Object.keys(m).map((id) => ({ name: catName(id), value: m[id], slot: catSlot(id) })).sort((a, b) => b.value - a.value));
       return { labels: rows.map((r) => r.name), perPoint: rows.map((r) => r.slot), series: [{ name: 'Per month', slot: 1, values: rows.map((r) => r.value) }] };
     }
@@ -1162,6 +1202,36 @@ const BudgetLogic = (() => {
       t.categoryId = r.categoryId; n++;
     }
     return n;
+  }
+  // Rules that also catch shops you've put somewhere else: the rule decides a transaction (longest matching
+  // pattern) but that transaction sits in a different category. Each result says which shops are in the rule's
+  // category and which are elsewhere, plus a tighter pattern (more words of a shop the rule is meant for) that
+  // still catches that shop but none of the others, or, when nothing it catches is in its category, the
+  // category those transactions are in. A rule you chose to keep (`keep` equals its pattern) isn't listed.
+  function broadRules(state) {
+    const cats = new Set(state.categories.map((c) => c.id)); const out = [];
+    const shops = (rows) => { const m = new Map(); for (const t of rows) { const k = merchantKey(t.description) || String(t.description).toLowerCase(); const g = m.get(k) || { key: k, example: t.description, categoryId: t.categoryId, count: 0 }; g.count++; m.set(k, g); } return [...m.values()].sort((a, b) => b.count - a.count || a.key.localeCompare(b.key)); };
+    for (const r of state.rules || []) {
+      if (!cats.has(r.categoryId) || r.keep === r.pattern) continue;
+      const rows = state.transactions.filter((t) => !t.loan && t.categoryId && cats.has(t.categoryId) && wordHas(t.description, r.pattern) && (ruleFor(state, t.description) || {}).id === r.id);
+      const on = rows.filter((t) => t.categoryId === r.categoryId), off = rows.filter((t) => t.categoryId !== r.categoryId);
+      if (!off.length) continue;
+      let pattern = null;
+      const taken = new Set((state.rules || []).filter((x) => x.id !== r.id).map((x) => x.pattern));
+      for (const g of shops(on)) {
+        const words = g.key.split(' ').filter(Boolean);
+        for (let i = 1; i <= words.length && !pattern; i++) {
+          const cand = words.slice(0, i).join(' ');
+          if (cand.length <= r.pattern.length || !cand.includes(r.pattern.split(' ')[0])) continue;
+          if (on.some((t) => wordHas(t.description, cand)) && !off.some((t) => wordHas(t.description, cand))) pattern = cand;
+        }
+        if (pattern) break;
+      }
+      let categoryId = null;
+      if (!on.length) { const n = {}; for (const t of off) n[t.categoryId] = (n[t.categoryId] || 0) + 1; const best = Object.keys(n).sort((a, b) => n[b] - n[a])[0]; if (best && n[best] === off.length) categoryId = best; }
+      out.push({ rule: r, matched: rows.length, on: shops(on), off: shops(off), pattern, patternTaken: !!pattern && taken.has(pattern), categoryId });
+    }
+    return out.sort((a, b) => b.off.reduce((n, g) => n + g.count, 0) - a.off.reduce((n, g) => n + g.count, 0) || a.rule.pattern.localeCompare(b.rule.pattern));
   }
   // Picks a category for one row. Order: your rules, your bills, what you chose before, common merchants, then money in = Income.
   function categorise(state, ctx, description, amount) {
@@ -1573,7 +1643,7 @@ const BudgetLogic = (() => {
 
   function normaliseRules(list, catIds) {
     const seen = new Set();
-    return (Array.isArray(list) ? list : []).filter((r) => r && idOk(r.id) && typeof r.pattern === 'string' && catIds.has(r.categoryId)).map((r) => ({ id: r.id, pattern: r.pattern.toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60), categoryId: r.categoryId }))
+    return (Array.isArray(list) ? list : []).filter((r) => r && idOk(r.id) && typeof r.pattern === 'string' && catIds.has(r.categoryId)).map((r) => { const x = { id: r.id, pattern: r.pattern.toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60), categoryId: r.categoryId }; if (typeof r.keep === 'string' && r.keep === x.pattern) x.keep = x.pattern; return x; })
       .filter((r) => r.pattern.length >= 2 && !seen.has(r.pattern) && seen.add(r.pattern)).slice(0, 1000);
   }
 
@@ -1648,7 +1718,7 @@ const BudgetLogic = (() => {
       return r;
     });
     const charts = (Array.isArray(o.charts) ? o.charts : []).filter((c) => c && idOk(c.id) && CHART_SOURCES[c.source]).slice(0, 24).map((c) => ({
-      id: c.id, title: str(c.title, 60), source: c.source, real: c.real !== false, type: CHART_SOURCES[c.source].types.includes(c.type) ? c.type : CHART_SOURCES[c.source].types[0], months: Math.round(num(c.months, 1, 24)) || 6,
+      id: c.id, title: str(c.title, 60), source: c.source, real: c.real !== false, type: CHART_SOURCES[c.source].types.includes(c.type) ? c.type : CHART_SOURCES[c.source].types[0], months: Math.round(num(c.months, 1, 24)) || 6, subs: c.subs === true && !!CHART_SOURCES[c.source].subs,
     }));
     const su = o.super && typeof o.super === 'object' ? o.super : {};
     const sp = su.profile && typeof su.profile === 'object' ? su.profile : null;
@@ -1765,7 +1835,7 @@ const BudgetLogic = (() => {
     return rows.map((r, i) => r.map((v, j) => (i > 0 && j === 3 ? v : q(v))).join(',')).join('\n');
   }
 
-  return { stepBack, removeRepayment, LAYOUT_WIDTHS, normaliseLayouts, monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
+  return { broadRules, stepBack, removeRepayment, LAYOUT_WIDTHS, normaliseLayouts, monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
     round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, cashflow, budgetStatus, summary,
     nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, cleanMap, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, monthBoundsKey, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, IMPORT_MAX_ROWS, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, superRates, superAge, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, defaultCategories, toCSV };
 })();
@@ -1777,7 +1847,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
 (() => {
   'use strict';
   const L = BudgetLogic;
-  const APP_VERSION = '0.24.0';  // filled in from Directory.Build.props by ui/build.py
+  const APP_VERSION = '0.25.0';  // filled in from Directory.Build.props by ui/build.py
 
   // ---- Tweakable constants ----
   const TEAL = '#0e7f81';               // default accent (custom accent overrides it)
@@ -2339,6 +2409,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
         { id: 'source', label: 'Show', type: 'select', value: spec ? spec.source : 'categoryTrend', options: Object.entries(L.CHART_SOURCES).map(([k, s]) => ({ value: k, label: s.label })) },
         [{ id: 'type', label: 'Chart type', type: 'select', value: spec ? spec.type : 'line', options: [] },
           { id: 'months', label: 'Period', type: 'select', value: spec ? spec.months : 6, options: PERIODS }],
+        { id: 'subs', label: 'Show subcategories as their own bars', type: 'checkbox', value: spec ? !!spec.subs : false },
         { id: 'title', label: 'Title (optional)', value: spec ? spec.title : '' },
       ],
       submit: spec ? 'Save' : 'Add chart',
@@ -2348,11 +2419,12 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
           const src = L.CHART_SOURCES[inp.source.value]; const cur = inp.type.value || (spec && spec.type);
           inp.type.replaceChildren(...src.types.map((t) => { const o = el('option', { value: t, text: TYPE_LABELS[t] }); if (t === cur) o.selected = true; return o; }));
           inp.months.disabled = !src.period;
+          inp.subs.disabled = !src.subs; inp.subs.closest('label').hidden = !src.subs;
         };
         inp.source.addEventListener('change', sync); sync();
       },
       onSubmit: (v) => {
-        const row = { title: v.title.slice(0, 60), source: v.source, type: v.type, months: Number(v.months) || 6 };
+        const row = { title: v.title.slice(0, 60), source: v.source, type: v.type, months: Number(v.months) || 6, subs: !!(v.subs && L.CHART_SOURCES[v.source].subs) };
         if (spec) commit((s) => Object.assign(s.charts.find((x) => x.id === spec.id), row), 'Chart updated', { noUndo: true });
         else commit((s) => s.charts.push(Object.assign({ id: uid() }, row)), 'Chart added to Overview');
       },
@@ -2365,6 +2437,11 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
   function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
   const slotColor = (slot) => (slot === -1 ? css('--ink-4') : slot ? css('--s' + slot) : css('--s-other'));
   function alpha(hex, a) { const m = /^#([0-9a-f]{6})$/i.exec(hex); if (!m) return hex; const n = parseInt(m[1], 16); return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; }
+  const hasSubcats = () => state.categories.some((c) => c.parentId && cat(c.parentId));
+  // Subcategories are drawn as lighter steps of their main category's colour (mixed toward the card colour).
+  function mixHex(a, b, t) { const p = (h) => { const m = /^#([0-9a-f]{6})$/i.exec(h); return m ? [0, 8, 16].map((k) => (parseInt(m[1], 16) >> (16 - k)) & 255) : null; }; const x = p(a), y = p(b); if (!x || !y) return a; return '#' + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join(''); }
+  const SHADE_STEPS = [0, 0.35, 0.55, 0.68, 0.76];
+  const shadeColor = (hex, n) => (n ? mixHex(hex, css('--surface'), SHADE_STEPS[Math.min(n, SHADE_STEPS.length - 1)]) : hex);
   function chartTitle(spec) {
     if (spec.title) return spec.title;
     return L.CHART_SOURCES[spec.source].label;
@@ -2375,9 +2452,10 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     if (spec.source === 'superProjection') return 'Dashed lines show returns 2% lower and higher' + (spec.real === false ? '' : ', and ASFA’s comfortable lump sum');
     if (spec.source === 'superHistory') return '';
     if (spec.source === 'monthCompare') return 'Grey bar is the month before; coloured bar is this month';
-    if (spec.source === 'categoryTrend') return (PERIODS.find((p) => p.value === spec.months) || { label: 'Last ' + spec.months + ' months' }).label + ' · top 5, excluding the home loan';
+    if (spec.source === 'categoryTrend') return (PERIODS.find((p) => p.value === spec.months) || { label: 'Last ' + spec.months + ' months' }).label + ' · top 5' + (spec.subs && hasSubcats() ? ' with subcategories' : '') + ', excluding the home loan';
     const sub = src.period ? (PERIODS.find((p) => p.value === spec.months) || { label: 'Last ' + spec.months + ' months' }).label : src.label;
-    return sub === chartTitle(spec) ? '' : sub;
+    const out = sub === chartTitle(spec) ? '' : sub;
+    return spec.subs && src.subs && hasSubcats() ? (out ? out + ' · ' : '') + 'subcategories shown' : out;
   }
   function chartCard(spec, opts) {
     const data = L.chartData(state, spec, today());
@@ -2387,7 +2465,10 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     if (allZero) box.append(el('p', { class: 'chart-msg', text: (data && data.empty) || 'Nothing to chart yet. Add some transactions and this fills in.' }));
     else { const canvas = el('canvas', { role: 'img', 'aria-label': chartTitle(spec) }); box.append(canvas); pending.push({ canvas, spec, data, box }); }
     const head = el('div', { class: 'card-head' }, el('div', null, el('h3', { text: chartTitle(spec) }), el('div', { class: 'sub', text: chartSub(spec) })),
-      opts && opts.fixed ? null : el('div', { class: 'top-actions' }, el('button', { class: 'btn ghost small', type: 'button', text: 'Edit', onclick: () => chartForm(spec) })));
+      opts && opts.fixed ? null : el('div', { class: 'top-actions' },
+        L.CHART_SOURCES[spec.source].subs && hasSubcats() && state.charts.some((c) => c.id === spec.id) ? el('button', { class: 'btn ghost small', type: 'button', 'aria-pressed': spec.subs ? 'true' : 'false', title: spec.subs ? 'Fold subcategories back into their main category' : 'Show each subcategory as its own bar', text: spec.subs ? 'Combine subcategories' : 'Split subcategories',
+          onclick: () => commit((st) => { const c = st.charts.find((x) => x.id === spec.id); if (c) c.subs = !c.subs; }, null, { noUndo: true }) }) : null,
+        el('button', { class: 'btn ghost small', type: 'button', text: 'Edit', onclick: () => chartForm(spec) })));
     const card = el('section', { class: 'card' }, head, box);
     if (!allZero) card.append(tableView(data, spec));
     return card;
@@ -2413,9 +2494,9 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     for (const p of pending) {
       const { spec, data } = p; const t = spec.type; const isLoan = spec.source === 'loanForecast';
       const tick = (v) => (Math.abs(v) >= 10000 ? money(v, 'compact') : money(v, 'whole'));
-      const per = data.perPoint ? data.perPoint.map(slotColor) : null;
+      const per = data.perPoint ? data.perPoint.map((sl, i) => shadeColor(slotColor(sl), data.perPointShade ? data.perPointShade[i] : 0)) : null;
       const datasets = data.series.map((s, i) => {
-        const c = slotColor(s.slot);
+        const c = shadeColor(slotColor(s.slot), s.shade || 0);
         const usePer = per && (data.perPointSeries == null ? true : data.perPointSeries === i);
         const lc = s.dash && s.slot === -1 ? css('--ink-3') : c;
         if (t === 'line') return { label: s.name, data: s.values, borderColor: lc, borderDash: s.dash ? [6, 4] : undefined, backgroundColor: data.series.length === 1 || s.fill ? alpha(lc, 0.12) : lc, fill: data.series.length === 1 || s.fill ? 'origin' : false, borderWidth: s.thin ? 1.5 : 2, tension: 0.25, pointRadius: 0, pointHoverRadius: 5, pointHitRadius: 12, pointBackgroundColor: c, pointBorderColor: surface, pointBorderWidth: 2, spanGaps: false };
@@ -3528,8 +3609,47 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     for (const g of out) g.rules.sort((a, b) => a.pattern.localeCompare(b.pattern));
     return out;
   }
+  // Rules that also catch shops you've put in other categories (worked out once per redraw of the card).
+  let broadCache = [];
+  function broadReview() {
+    const dlg = $('dlg');
+    const shopList = (list, withCat) => el('ul', { class: 'broad-shops' }, list.slice(0, 4).map((g) => el('li', null, el('span', { class: 'broad-shop', text: g.example }), g.count > 1 ? el('span', { class: 'muted', text: ' ×' + g.count }) : null, withCat ? el('span', { class: 'broad-cat' }, ' → ', catLabel(g.categoryId)) : null)),
+      list.length > 4 ? el('li', { class: 'muted', text: 'and ' + (list.length - 4) + ' more' }) : null);
+    const act = (fn, msg) => { commit(fn, null); toast(msg, lastUndo); draw(); };
+    const draw = () => {
+      broadCache = L.broadRules(state);
+      if (!broadCache.length) { if (dlg.open) dlg.close(); return; }
+      const blocks = broadCache.map((b) => {
+        const r = b.rule; const name = catFull(r.categoryId); const offCount = b.off.reduce((n, g) => n + g.count, 0);
+        const buttons = [];
+        if (b.pattern) buttons.push(btn(b.patternTaken ? 'Use your “' + b.pattern + '” rule instead' : 'Change it to “' + b.pattern + '”', () => act((st) => {
+          const x = st.rules.find((y) => y.id === r.id); if (!x) return;
+          if (st.rules.some((y) => y.id !== r.id && y.pattern === b.pattern)) st.rules = st.rules.filter((y) => y.id !== r.id); else { x.pattern = b.pattern; delete x.keep; }
+        }, b.patternTaken ? 'Removed “' + r.pattern + '”; your “' + b.pattern + '” rule covers ' + name + '.' : '“' + r.pattern + '” is now “' + b.pattern + '”. The other shops keep their categories.'), 'small primary'));
+        if (b.categoryId) buttons.push(btn('Move the rule to ' + catFull(b.categoryId), () => act((st) => { const x = st.rules.find((y) => y.id === r.id); if (x) { x.categoryId = b.categoryId; delete x.keep; } }, '“' + r.pattern + '” now puts shops in ' + catFull(b.categoryId) + '.'), 'small primary'));
+        buttons.push(btn('Edit…', () => { dlg.close(); ruleForm(r); }, 'small'));
+        buttons.push(btn('Keep as is', () => act((st) => { const x = st.rules.find((y) => y.id === r.id); if (x) x.keep = x.pattern; }, 'Kept “' + r.pattern + '”. It won’t be flagged again unless you change it.'), 'small ghost'));
+        return el('section', { class: 'broad-item' },
+          el('div', { class: 'broad-head' }, el('span', { class: 'rule-chip', text: r.pattern }), el('span', { class: 'muted', text: '→' }), catLabel(r.categoryId),
+            el('span', { class: 'muted small broad-count', text: 'decides ' + b.matched + (b.matched === 1 ? ' transaction' : ' transactions') + ', ' + offCount + ' in other categories' })),
+          b.on.length ? el('div', { class: 'broad-part' }, el('div', { class: 'small broad-label', text: 'In ' + name }), shopList(b.on, false)) : el('p', { class: 'small muted', text: 'None of what it catches is in ' + name + '.' }),
+          el('div', { class: 'broad-part' }, el('div', { class: 'small broad-label', text: 'Put somewhere else' }), shopList(b.off, true)),
+          b.pattern ? el('p', { class: 'small muted', text: '“' + b.pattern + '” still catches ' + (b.on[0] ? b.on[0].example : 'it') + ', but none of the shops you put somewhere else.' }) : null,
+          el('div', { class: 'top-actions broad-actions' }, buttons));
+      });
+      dlg.replaceChildren(el('div', { class: 'form broad-form' },
+        el('h2', { id: 'dlgTitle', text: broadCache.length === 1 ? 'A rule that catches other shops' : broadCache.length + ' rules that catch other shops' }),
+        el('p', { class: 'muted small', text: 'These rules match transactions you’ve put in a different category. On the next import, or if you apply rules to all transactions, those would be moved to the rule’s category. Tighten the rule so it only catches the shop you meant, or keep it if that’s fine.' }),
+        el('div', { class: 'broad-list' }, blocks),
+        el('div', { class: 'form-actions' }, el('span', { class: 'spacer' }), el('button', { type: 'button', class: 'btn', text: 'Close', onclick: () => dlg.close() }))));
+      dlg._requestClose = () => dlg.close();
+      if (!dlg.open) dlg.showModal();
+    };
+    draw();
+  }
   function rulesList() {
     const all = state.rules || [];
+    const broad = new Set(broadCache.map((b) => b.rule.id));
     const q = ui.ruleQuery.trim().toLowerCase();
     const groups = ruleGroups(all).map((g) => {
       if (!q) return g;
@@ -3543,10 +3663,10 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
       const d = el('details', { class: 'rule-group' },
         el('summary', null,
           el('span', { class: 'rule-cat' }, g.id ? catDot(g.id) : el('span', { class: 'dot', 'aria-hidden': 'true' }), el('span', { class: 'rule-name', text: name })),
-          el('span', { class: 'rule-preview', 'aria-hidden': 'true' }, g.rules.map((r) => el('span', { class: 'rule-chip', text: r.pattern }))),
-          el('span', { class: 'rule-count muted small', text: count })),
+          el('span', { class: 'rule-preview', 'aria-hidden': 'true' }, g.rules.map((r) => el('span', { class: 'rule-chip' + (broad.has(r.id) ? ' broad' : ''), text: r.pattern }))),
+          el('span', { class: 'rule-count muted small', text: count + (g.rules.some((r) => broad.has(r.id)) ? ' · ' + g.rules.filter((r) => broad.has(r.id)).length + ' to check' : '') })),
         el('div', { class: 'rule-chips' },
-          g.rules.map((r) => el('button', { type: 'button', class: 'rule-chip', text: r.pattern, title: 'Edit this rule', 'aria-label': 'Edit rule ' + r.pattern + ' (' + name + ')', onclick: () => ruleForm(r) })),
+          g.rules.map((r) => el('button', { type: 'button', class: 'rule-chip' + (broad.has(r.id) ? ' broad' : ''), text: r.pattern, title: broad.has(r.id) ? 'Also catches shops you’ve put in other categories. Click to edit.' : 'Edit this rule', 'aria-label': 'Edit rule ' + r.pattern + ' (' + name + ')' + (broad.has(r.id) ? ', also catches shops in other categories' : ''), onclick: () => ruleForm(r) })),
           el('button', { type: 'button', class: 'rule-chip rule-add', text: '+ Add', title: 'Add a rule for ' + name, 'aria-label': 'Add a rule for ' + name, onclick: () => ruleForm(null, g.id || null) })));
       d.open = q ? true : !!ui.ruleOpen[g.id];
       d.addEventListener('toggle', () => { if (!ui.ruleQuery.trim()) { if (d.open) ui.ruleOpen[g.id] = true; else delete ui.ruleOpen[g.id]; } });
@@ -3557,10 +3677,14 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     const rules = state.rules || [];
     const uncategorised = state.transactions.filter((t) => !t.categoryId).length;
     const groups = ruleGroups(rules).length;
+    broadCache = rules.length ? L.broadRules(state) : [];
     const box = el('div', { class: 'rule-list' }, rules.length ? rulesList() : null);
+    const warn = broadCache.length ? el('div', { class: 'rule-warn', role: 'note' }, el('span', { class: 'rule-warn-mark', 'aria-hidden': 'true', text: '!' }),
+      el('span', { text: (broadCache.length === 1 ? '1 rule also catches' : broadCache.length + ' rules also catch') + ' shops you’ve put in other categories.' }), btn('Review', broadReview, 'small')) : null;
     const search = el('input', { type: 'search', class: 'rule-search', placeholder: 'Find a rule, shop or category', value: ui.ruleQuery, 'aria-label': 'Find a rule, shop or category',
       oninput: (e) => { ui.ruleQuery = e.target.value; box.replaceChildren(rulesList()); } });
     return card('Category rules', rules.length + (rules.length === 1 ? ' rule' : ' rules') + (rules.length ? ' in ' + groups + (groups === 1 ? ' category' : ' categories') : '') + '. Imports check these first, then shops you’ve categorised before, then common Australian merchants. Open a category to edit its rules.', btn('+ Add rule', () => ruleForm(), 'small'),
+      warn,
       rules.length ? search : el('p', { class: 'muted small', text: 'No rules yet. They’re made when you change a category during an import, or you can add one.' }),
       box,
       el('div', { class: 'card-foot' }, el('span', { text: uncategorised ? uncategorised + ' transactions have no category.' : '' }),

@@ -8,6 +8,12 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-07
+
+### Added
+- **Rules that catch the wrong shops are flagged.** If a rule matches transactions you've put in another category (like "body" catching both Body Fit Training and The Body Shop), the Category rules card says so and marks the rule. **Review** lists what each rule catches, in its category and elsewhere, and offers a fix: tighten it to the words that only match the shop you meant (e.g. "body fit"), move it to the category everything it catches is in, edit it, or keep it as it is. Fixes can be undone.
+- **Subcategories in charts.** Spending by category, Category spending over time and Monthly cost of bills can show each subcategory as its own bar (e.g. "Groceries › Alcohol"), in a lighter shade of its main category's colour, next to the main category. Switch it with **Split subcategories** on the chart, or in the chart's Edit form. Clicking a subcategory's bar shows just its transactions.
+
 ## [0.24.0] - 2026-12-07
 
 ### Changed
@@ -291,6 +297,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.25.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.25.0
 [0.24.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.24.0
 [0.23.1]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.23.1
 [0.23.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.23.0
