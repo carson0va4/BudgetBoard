@@ -2024,8 +2024,13 @@
     }
   }
   function currentPage() { const h = location.hash.slice(1); return RENDER[h] ? h : 'overview'; }
+  // Re-drawing the same page keeps your place: the old height is held while the new content measures itself
+  // (Overview widgets size themselves a frame later), then the scroll position is put back.
+  let lastRendered = null;
   function render() {
-    const page = currentPage(); destroyCharts(); document.body.classList.toggle('on-import', page === 'import' && !!imp);
+    const page = currentPage(); destroyCharts();
+    const keepY = page === lastRendered ? window.scrollY : null; const pageEl = $('page');
+    if (keepY !== null) pageEl.style.minHeight = pageEl.offsetHeight + 'px'; document.body.classList.toggle('on-import', page === 'import' && !!imp);
     { const n = document.querySelector('#nav a[data-page="switch"]'); if (n) n.hidden = !state.switch && page !== 'switch'; }
     for (const a of document.querySelectorAll('#nav a')) { if (a.dataset.page === page || (page === 'import' && a.dataset.page === 'transactions')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
     $('pageTitle').textContent = PAGES[page].title; $('pageSub').textContent = PAGES[page].sub;
@@ -2045,6 +2050,11 @@
     const node = RENDER[page]();
     $('page').replaceChildren(node);
     drawPending(); setChip(); sendAppearance();
+    lastRendered = page;
+    if (keepY !== null) {
+      window.scrollTo(0, keepY);
+      requestAnimationFrame(() => { pageEl.style.minHeight = ''; window.scrollTo(0, Math.min(keepY, Math.max(0, document.documentElement.scrollHeight - window.innerHeight))); });
+    }
   }
   window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
   // Clicking the dark area outside a popup closes it, but only when the click starts and ends there,

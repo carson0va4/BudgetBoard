@@ -8,6 +8,11 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.21.3] - 2026-12-07
+
+### Fixed
+- Hiding, resizing or moving a widget further down the Overview no longer jumps you back to the top of the page. Any change that redraws the page you're on (marking a bill paid, ticking a checklist item and so on) now keeps your place. Going to a different page still starts at the top.
+
 ## [0.21.2] - 2026-12-07
 
 ### Changed
@@ -252,6 +257,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.21.3]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.21.3
 [0.21.2]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.21.2
 [0.21.1]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.21.1
 [0.21.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.21.0
