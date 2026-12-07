@@ -1802,6 +1802,41 @@
     };
     draw();
   }
+  // Drag a rule chip onto another category's row (or, while dragging, onto any category listed under the
+  // rules) to move it there. Like saving the rule form, matching transactions it decides move with it.
+  let dragRule = null, pendingMove = null;
+  function moveRule(ruleId, catId) {
+    const r = (state.rules || []).find((x) => x.id === ruleId);
+    if (!r || !cat(catId) || r.categoryId === catId) return;
+    const from = catFull(r.categoryId); let n = 0;
+    commit((s) => { const x = s.rules.find((y) => y.id === ruleId); if (!x) return; x.categoryId = catId; delete x.keep; n = L.applyRules(s, ruleId); }, null);
+    toast('“' + r.pattern + '” moved from ' + from + ' to ' + catFull(catId) + (n ? ' · ' + n + (n === 1 ? ' transaction' : ' transactions') + ' moved with it' : ''), lastUndo);
+  }
+  function ruleDraggable(node, r) {
+    node.setAttribute('draggable', 'true');
+    node.addEventListener('dragstart', (e) => {
+      dragRule = r.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', r.pattern);
+      // Changing the page inside dragstart makes Chromium cancel the drag, so the styling waits a moment.
+      const list = node.closest('.rule-list');
+      setTimeout(() => { if (dragRule !== r.id) return; node.classList.add('drag-src'); if (list) list.classList.add('dragging'); }, 0);
+    });
+    node.addEventListener('dragend', () => {
+      // The move waits until the drag has finished, so redrawing the list doesn't pull the chip out from
+      // under a drag that's still ending.
+      const mv = pendingMove; pendingMove = null; if (mv) setTimeout(() => moveRule(mv.id, mv.catId), 0);
+      dragRule = null; node.classList.remove('drag-src');
+      for (const x of document.querySelectorAll('.rule-list.dragging')) x.classList.remove('dragging');
+      for (const x of document.querySelectorAll('.drop-over')) x.classList.remove('drop-over');
+    });
+    return node;
+  }
+  function ruleDropTarget(node, catId) {
+    const ok = () => { const r = dragRule && (state.rules || []).find((x) => x.id === dragRule); return !!(r && catId && r.categoryId !== catId); };
+    node.addEventListener('dragover', (e) => { if (!ok()) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; node.classList.add('drop-over'); });
+    node.addEventListener('dragleave', (e) => { if (!node.contains(e.relatedTarget)) node.classList.remove('drop-over'); });
+    node.addEventListener('drop', (e) => { if (!ok()) return; e.preventDefault(); node.classList.remove('drop-over'); pendingMove = { id: dragRule, catId }; });
+    return node;
+  }
   function rulesList() {
     const all = state.rules || [];
     const broad = new Set(broadCache.map((b) => b.rule.id));
@@ -1812,21 +1847,26 @@
       return { id: g.id, rules: nameHit ? g.rules : g.rules.filter((r) => r.pattern.includes(q)) };
     }).filter((g) => g.rules.length);
     if (!groups.length) return el('p', { class: 'muted small rule-empty', text: 'No rules match “' + ui.ruleQuery.trim() + '”.' });
+    const shown = new Set(groups.map((g) => g.id));
+    const others = catOrdered(state.categories).filter((c) => !shown.has(c.id) && c.kind !== 'loan');
+    const more = others.length ? el('div', { class: 'rule-drop-more', 'aria-hidden': 'true' }, el('span', { class: 'muted small', text: 'Or drop on:' }),
+      others.map((c) => ruleDropTarget(el('span', { class: 'rule-drop' }, catDot(c.id), el('span', { text: catFull(c.id) })), c.id))) : null;
     return el('div', { class: 'rule-groups' }, groups.map((g) => {
       const name = g.id ? catFull(g.id) : 'Missing category';
       const count = g.rules.length + (g.rules.length === 1 ? ' rule' : ' rules');
       const d = el('details', { class: 'rule-group' },
         el('summary', null,
           el('span', { class: 'rule-cat' }, g.id ? catDot(g.id) : el('span', { class: 'dot', 'aria-hidden': 'true' }), el('span', { class: 'rule-name', text: name })),
-          el('span', { class: 'rule-preview', 'aria-hidden': 'true' }, g.rules.map((r) => el('span', { class: 'rule-chip' + (broad.has(r.id) ? ' broad' : ''), text: r.pattern }))),
+          el('span', { class: 'rule-preview', 'aria-hidden': 'true' }, g.rules.map((r) => ruleDraggable(el('span', { class: 'rule-chip' + (broad.has(r.id) ? ' broad' : ''), text: r.pattern, title: 'Drag to another category to move it' }), r))),
           el('span', { class: 'rule-count muted small', text: count + (g.rules.some((r) => broad.has(r.id)) ? ' · ' + g.rules.filter((r) => broad.has(r.id)).length + ' to check' : '') })),
         el('div', { class: 'rule-chips' },
-          g.rules.map((r) => el('button', { type: 'button', class: 'rule-chip' + (broad.has(r.id) ? ' broad' : ''), text: r.pattern, title: broad.has(r.id) ? 'Also catches shops you’ve put in other categories. Click to edit.' : 'Edit this rule', 'aria-label': 'Edit rule ' + r.pattern + ' (' + name + ')' + (broad.has(r.id) ? ', also catches shops in other categories' : ''), onclick: () => ruleForm(r) })),
+          g.rules.map((r) => ruleDraggable(el('button', { type: 'button', class: 'rule-chip' + (broad.has(r.id) ? ' broad' : ''), text: r.pattern, title: (broad.has(r.id) ? 'Also catches shops you’ve put in other categories. ' : '') + 'Click to edit, or drag to another category to move it.', 'aria-label': 'Edit rule ' + r.pattern + ' (' + name + ')' + (broad.has(r.id) ? ', also catches shops in other categories' : ''), onclick: () => ruleForm(r) }), r)),
           el('button', { type: 'button', class: 'rule-chip rule-add', text: '+ Add', title: 'Add a rule for ' + name, 'aria-label': 'Add a rule for ' + name, onclick: () => ruleForm(null, g.id || null) })));
+      if (g.id) ruleDropTarget(d, g.id);
       d.open = q ? true : !!ui.ruleOpen[g.id];
       d.addEventListener('toggle', () => { if (!ui.ruleQuery.trim()) { if (d.open) ui.ruleOpen[g.id] = true; else delete ui.ruleOpen[g.id]; } });
       return d;
-    }));
+    }), more);
   }
   function rulesCard(compact) {
     const rules = state.rules || [];
@@ -1838,7 +1878,7 @@
       el('span', { text: (broadCache.length === 1 ? '1 rule also catches' : broadCache.length + ' rules also catch') + ' shops you’ve put in other categories.' }), btn('Review', broadReview, 'small')) : null;
     const search = el('input', { type: 'search', class: 'rule-search', placeholder: 'Find a rule, shop or category', value: ui.ruleQuery, 'aria-label': 'Find a rule, shop or category',
       oninput: (e) => { ui.ruleQuery = e.target.value; box.replaceChildren(rulesList()); } });
-    return card('Category rules', rules.length + (rules.length === 1 ? ' rule' : ' rules') + (rules.length ? ' in ' + groups + (groups === 1 ? ' category' : ' categories') : '') + '. Imports check these first, then shops you’ve categorised before, then common Australian merchants. Open a category to edit its rules.', btn('+ Add rule', () => ruleForm(), 'small'),
+    return card('Category rules', rules.length + (rules.length === 1 ? ' rule' : ' rules') + (rules.length ? ' in ' + groups + (groups === 1 ? ' category' : ' categories') : '') + '. Imports check these first, then shops you’ve categorised before, then common Australian merchants. Open a category to edit its rules, or drag a rule onto another category to move it.', btn('+ Add rule', () => ruleForm(), 'small'),
       warn,
       rules.length ? search : el('p', { class: 'muted small', text: 'No rules yet. They’re made when you change a category during an import, or you can add one.' }),
       box,

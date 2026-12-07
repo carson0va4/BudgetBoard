@@ -280,6 +280,13 @@ button.rule-chip { cursor: pointer; }
 button.rule-chip:hover, button.rule-chip:focus-visible { border-color: var(--accent); }
 .rule-chip.rule-add { font-family: var(--font-body); color: var(--accent); border-style: dashed; background: none; }
 .rule-empty { padding: 10px 0; }
+.rule-chip[draggable="true"] { cursor: grab; }
+.rule-chip[draggable="true"]:active { cursor: grabbing; }
+.rule-chip.drag-src { opacity: .4; }
+.rule-group.drop-over, .rule-drop.drop-over { background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: inset 0 0 0 2px var(--accent); border-radius: 8px; }
+.rule-drop-more { display: none; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 4px; border-bottom: 1px solid var(--grid); }
+.rule-list.dragging .rule-drop-more { display: flex; }
+.rule-drop { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px dashed var(--line); border-radius: 8px; font-size: 13px; }
 .rule-chip.broad { border-color: var(--warn); box-shadow: inset 3px 0 0 var(--warn); }
 .rule-warn { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; margin: 0 0 10px; border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 9%, transparent); border-radius: 8px; font-size: 13.5px; }
 .rule-warn > span:nth-child(2) { flex: 1 1 220px; }

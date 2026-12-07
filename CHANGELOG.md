@@ -8,6 +8,11 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-07
+
+### Added
+- **Drag rules between categories.** In Category rules, drag a rule's chip (from an open category or the one-line preview of a closed one) onto another category's row to move it there. While you drag, the row under the pointer is outlined, and an **Or drop on:** strip lists categories that don't have rules yet. As when you save a rule, transactions the rule decides move with it, and the message has **Undo**. Clicking a chip still opens it for editing.
+
 ## [0.25.1] - 2026-12-07
 
 ### Fixed
@@ -302,6 +307,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.26.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.26.0
 [0.25.1]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.25.1
 [0.25.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.25.0
 [0.24.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.24.0
