@@ -489,7 +489,7 @@ dialog::backdrop { background: rgb(8 14 13 / .45); }
 /* Toast */
 #toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); display: none; gap: 14px; align-items: center; background: var(--ink); color: var(--surface); padding: 10px 16px; border-radius: 10px; font-size: 14px; box-shadow: 0 8px 30px rgb(0 0 0 / .25); z-index: 10; max-width: calc(100vw - 32px); }
 #toast.show { display: flex; }
-#toast button { background: none; border: 0; color: color-mix(in srgb, var(--accent) 60%, var(--surface)); font: 600 14px var(--font-body); cursor: pointer; padding: 0; }
+#toast button { white-space: nowrap; flex: none; background: none; border: 0; color: color-mix(in srgb, var(--accent) 60%, var(--surface)); font: 600 14px var(--font-body); cursor: pointer; padding: 0; }
 
 @media (max-width: 1100px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .grid.three { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 860px) {
@@ -1878,7 +1878,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
 (() => {
   'use strict';
   const L = BudgetLogic;
-  const APP_VERSION = '0.26.0';  // filled in from Directory.Build.props by ui/build.py
+  const APP_VERSION = '0.26.1';  // filled in from Directory.Build.props by ui/build.py
 
   // ---- Tweakable constants ----
   const TEAL = '#0e7f81';               // default accent (custom accent overrides it)
@@ -2112,10 +2112,12 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
   }
   function undoLast() { if (lastUndo) lastUndo(); }
   let toastTimer = null;
-  function toast(msg, undo) {
+  // extra: an optional second action { label, onClick } shown before Undo; the message then stays a little longer.
+  function toast(msg, undo, extra) {
     const t = $('toast'); t.replaceChildren(el('span', { text: msg }));
+    if (extra) t.append(el('button', { type: 'button', class: 'toast-extra', text: extra.label, onclick: () => { t.classList.remove('show'); extra.onClick(); } }));
     if (undo) t.append(el('button', { type: 'button', text: 'Undo', onclick: () => { t.classList.remove('show'); undo(); } }));
-    t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 6000);
+    t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), extra ? 10000 : 6000);
   }
 
   // ---- Formatting ----
@@ -2292,11 +2294,26 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
       } }, catOptions(['spend', 'income', 'loan', 'transfer'], true).concat([{ value: NEW_CAT, label: '+ New category…' }]).map((o) => el('option', { value: o.value, text: o.label })));
     function move(to) {
       const ids = [t.id].concat(sameShop(t).map((x) => x.id));
-      commit((st) => { for (const x of st.transactions) if (ids.includes(x.id)) x.categoryId = to; },
-        (ids.length > 1 ? 'Moved ' + ids.length + ' “' + L.prettyName(t.description) + '” transactions to ' : 'Moved to ') + ((cat(to) || { name: 'Uncategorised' }).name));
+      commit((st) => { for (const x of st.transactions) if (ids.includes(x.id)) x.categoryId = to; }, null);
+      const msg = (ids.length > 1 ? 'Moved ' + ids.length + ' “' + L.prettyName(t.description) + '” transactions to ' : 'Moved to ') + (to && cat(to) ? catFull(to) : 'Uncategorised');
+      toast(msg, lastUndo, ruleOffer(t.description, to));
     }
     s.value = t.categoryId || '';
     return el('div', { class: 'cat-pick' }, catDot(t.categoryId), s);
+  }
+  // After a quick category change, offer to turn it into a rule, so future imports sort that shop the same way
+  // and it shows up in Category rules. Nothing is offered if a rule already sends this shop there.
+  function ruleOffer(description, to) {
+    if (!to || !cat(to)) return null;
+    const pattern = L.rulePatternFor(description); if (!pattern) return null;
+    const current = L.ruleFor(state, description);
+    if (current && current.categoryId === to) return null;
+    const same = (state.rules || []).find((x) => x.pattern === pattern);
+    const target = same || (current && current.pattern === pattern ? current : null);
+    return { label: target ? 'Change the “' + pattern + '” rule' : 'Make “' + pattern + '” a rule', onClick: () => {
+      commit((st) => { st.rules = st.rules || []; const x = st.rules.find((y) => y.pattern === pattern); if (x) { x.categoryId = to; delete x.keep; } else st.rules.push({ id: uid(), pattern, categoryId: to }); }, null);
+      toast((target ? 'Rule updated: “' : 'Rule added: “') + pattern + '” → ' + catFull(to) + '. Future imports will follow it.', lastUndo);
+    } };
   }
   function deleteTx(id) {
     const t = state.transactions.find((x) => x.id === id); if (!t) return;

@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <!-- The one place the version lives. ui/build.py copies it into the page; the workflow names the downloads with it and checks release tags match it. -->
-    <Version>0.26.0</Version>
+    <Version>0.26.1</Version>
     <Authors>carson0va4</Authors>
     <Product>Budget Board</Product>
     <Copyright>Copyright (c) 2026 carson0va4</Copyright>

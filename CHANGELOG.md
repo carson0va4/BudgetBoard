@@ -8,6 +8,11 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.26.1] - 2026-12-07
+
+### Added
+- After changing a category in the Transactions list, the message offers **Make “shop” a rule** (or **Change the “shop” rule** if a rule sends that shop somewhere else), so future imports follow it and it shows in Category rules. Ignore it and nothing changes; **Undo** takes the rule back off. Nothing is offered when a rule already sends that shop to the category you picked, or when you choose Uncategorised.
+
 ## [0.26.0] - 2026-12-07
 
 ### Added
@@ -307,6 +312,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.26.1]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.26.1
 [0.26.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.26.0
 [0.25.1]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.25.1
 [0.25.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.25.0

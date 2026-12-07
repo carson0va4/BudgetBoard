@@ -236,10 +236,12 @@
   }
   function undoLast() { if (lastUndo) lastUndo(); }
   let toastTimer = null;
-  function toast(msg, undo) {
+  // extra: an optional second action { label, onClick } shown before Undo; the message then stays a little longer.
+  function toast(msg, undo, extra) {
     const t = $('toast'); t.replaceChildren(el('span', { text: msg }));
+    if (extra) t.append(el('button', { type: 'button', class: 'toast-extra', text: extra.label, onclick: () => { t.classList.remove('show'); extra.onClick(); } }));
     if (undo) t.append(el('button', { type: 'button', text: 'Undo', onclick: () => { t.classList.remove('show'); undo(); } }));
-    t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 6000);
+    t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), extra ? 10000 : 6000);
   }
 
   // ---- Formatting ----
@@ -416,11 +418,26 @@
       } }, catOptions(['spend', 'income', 'loan', 'transfer'], true).concat([{ value: NEW_CAT, label: '+ New category…' }]).map((o) => el('option', { value: o.value, text: o.label })));
     function move(to) {
       const ids = [t.id].concat(sameShop(t).map((x) => x.id));
-      commit((st) => { for (const x of st.transactions) if (ids.includes(x.id)) x.categoryId = to; },
-        (ids.length > 1 ? 'Moved ' + ids.length + ' “' + L.prettyName(t.description) + '” transactions to ' : 'Moved to ') + ((cat(to) || { name: 'Uncategorised' }).name));
+      commit((st) => { for (const x of st.transactions) if (ids.includes(x.id)) x.categoryId = to; }, null);
+      const msg = (ids.length > 1 ? 'Moved ' + ids.length + ' “' + L.prettyName(t.description) + '” transactions to ' : 'Moved to ') + (to && cat(to) ? catFull(to) : 'Uncategorised');
+      toast(msg, lastUndo, ruleOffer(t.description, to));
     }
     s.value = t.categoryId || '';
     return el('div', { class: 'cat-pick' }, catDot(t.categoryId), s);
+  }
+  // After a quick category change, offer to turn it into a rule, so future imports sort that shop the same way
+  // and it shows up in Category rules. Nothing is offered if a rule already sends this shop there.
+  function ruleOffer(description, to) {
+    if (!to || !cat(to)) return null;
+    const pattern = L.rulePatternFor(description); if (!pattern) return null;
+    const current = L.ruleFor(state, description);
+    if (current && current.categoryId === to) return null;
+    const same = (state.rules || []).find((x) => x.pattern === pattern);
+    const target = same || (current && current.pattern === pattern ? current : null);
+    return { label: target ? 'Change the “' + pattern + '” rule' : 'Make “' + pattern + '” a rule', onClick: () => {
+      commit((st) => { st.rules = st.rules || []; const x = st.rules.find((y) => y.pattern === pattern); if (x) { x.categoryId = to; delete x.keep; } else st.rules.push({ id: uid(), pattern, categoryId: to }); }, null);
+      toast((target ? 'Rule updated: “' : 'Rule added: “') + pattern + '” → ' + catFull(to) + '. Future imports will follow it.', lastUndo);
+    } };
   }
   function deleteTx(id) {
     const t = state.transactions.find((x) => x.id === id); if (!t) return;
