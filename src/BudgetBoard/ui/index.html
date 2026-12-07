@@ -349,6 +349,8 @@ button.cal-day:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .upd-dock { position: fixed; bottom: 22px; left: calc(216px + (100vw - 216px) / 2); transform: translateX(-50%); width: min(680px, calc(100vw - 216px - 48px)); z-index: 30;
   display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 12px 16px; border-radius: 12px; font-size: 14px;
   background: var(--surface); border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line)); box-shadow: 0 10px 34px rgb(0 0 0 / .35); }
+.btn.repay-remove { color: var(--ink-3); }
+tr:hover .btn.repay-remove, .btn.repay-remove:focus-visible { color: var(--bad); }
 .upd-dock .upd-text { flex: 1 1 260px; min-width: 0; }
 .upd-dock .upd-meter { flex: 1 1 180px; max-width: 260px; }
 .upd-dock.failed { border-color: var(--bad); }
@@ -549,6 +551,30 @@ const BudgetLogic = (() => {
     const t = new Date(d.getFullYear(), d.getMonth() + n, 1);
     const last = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate();
     t.setDate(Math.min(day, last)); return iso(t);
+  }
+  // One period earlier: the opposite of advance().
+  function stepBack(s, freq) {
+    switch (freq) {
+      case 'weekly': return addDays(s, -7);
+      case 'fortnightly': return addDays(s, -14);
+      case 'monthly': return addMonths(s, -1);
+      case 'quarterly': return addMonths(s, -3);
+      case 'yearly': return addMonths(s, -12);
+      default: return s;
+    }
+  }
+  // Takes a recorded home loan repayment back out: its principal goes back on the balance and, if it was the
+  // latest one, the next due date moves back the period that recording it moved forward. Returns what changed.
+  function removeRepayment(state, txId) {
+    const t = state.transactions.find((x) => x.id === txId); if (!t || !t.loan) return null;
+    const latest = !state.transactions.some((x) => x.loan && x.id !== t.id && (x.date > t.date || (x.date === t.date && state.transactions.indexOf(x) > state.transactions.indexOf(t))));
+    let nextDue = null;
+    if (state.loan) {
+      state.loan.balance = round2(state.loan.balance + (Number(t.loan.principal) || 0));
+      if (latest && parseDate(state.loan.nextDue)) { const back = stepBack(state.loan.nextDue, state.loan.frequency); if (back >= t.date) { state.loan.nextDue = back; nextDue = back; } }
+    }
+    state.transactions = state.transactions.filter((x) => x.id !== txId);
+    return { principal: round2(Number(t.loan.principal) || 0), nextDue };
   }
   function daysBetween(a, b) { return Math.round((parseDate(b) - parseDate(a)) / 86400000); }
   function advance(s, freq) {
@@ -1707,7 +1733,7 @@ const BudgetLogic = (() => {
     return rows.map((r, i) => r.map((v, j) => (i > 0 && j === 3 ? v : q(v))).join(',')).join('\n');
   }
 
-  return { LAYOUT_WIDTHS, normaliseLayouts, monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
+  return { stepBack, removeRepayment, LAYOUT_WIDTHS, normaliseLayouts, monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
     round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, cashflow, budgetStatus, summary,
     nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, cleanMap, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, monthBoundsKey, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, IMPORT_MAX_ROWS, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, superRates, superAge, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, defaultCategories, toCSV };
 })();
@@ -1719,7 +1745,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
 (() => {
   'use strict';
   const L = BudgetLogic;
-  const APP_VERSION = '0.21.4';  // filled in from Directory.Build.props by ui/build.py
+  const APP_VERSION = '0.22.0';  // filled in from Directory.Build.props by ui/build.py
 
   // ---- Tweakable constants ----
   const TEAL = '#0e7f81';               // default accent (custom accent overrides it)
@@ -2141,10 +2167,14 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
   }
   function deleteTx(id) {
     const t = state.transactions.find((x) => x.id === id); if (!t) return;
-    commit((s) => {
-      if (t.loan && s.loan) s.loan.balance = L.round2(s.loan.balance + t.loan.principal);
-      s.transactions = s.transactions.filter((x) => x.id !== id);
-    }, t.loan ? 'Repayment deleted; its principal is back on the loan balance' : 'Transaction deleted');
+    if (t.loan) { removeRepayment(id); return; }
+    commit((s) => { s.transactions = s.transactions.filter((x) => x.id !== id); }, 'Transaction deleted');
+  }
+  // Used by the Repayment history card and by deleting a repayment on the Transactions page. Undo puts it all back.
+  function removeRepayment(id) {
+    let res = null;
+    commit((s) => { res = L.removeRepayment(s, id); }, null);
+    if (res) toast('Repayment removed: ' + money(res.principal) + ' is back on the loan balance' + (res.nextDue ? ', and the next repayment is due ' + fmtDate(res.nextDue, true) + ' again' : ''), lastUndo);
   }
 
   function billForm(b, preset) {
@@ -2865,9 +2895,10 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
             el('div', null, el('span', { class: 'k', text: 'Finished' }), out.sooner), el('div', null, el('span', { class: 'k', text: 'Minimum repayments finish' }), el('span', { class: 'v', text: base.paysOff ? fmtDate(base.payoffDate, true) : 'Never' }))),
           el('p', { class: 'muted small', text: 'Estimates assume today’s rate and offset balance stay the same.' })),
         chartCardEl),
-      card('Repayment history', 'Recorded repayments, newest first', null, history.length ? el('div', { class: 'table-wrap' }, el('table', null,
-        el('thead', null, el('tr', null, el('th', { text: 'Date' }), el('th', { class: 'amt', text: 'Paid' }), el('th', { class: 'amt', text: 'Principal' }), el('th', { class: 'amt', text: 'Interest' }))),
-        el('tbody', null, history.map((t) => el('tr', null, el('td', { text: fmtDate(t.date, true) }), el('td', { class: 'amt', text: money(-t.amount) }), el('td', { class: 'amt', text: money(t.loan.principal) }), el('td', { class: 'amt muted', text: money(t.loan.interest) }))))))
+      card('Repayment history', 'Recorded repayments, newest first. Remove one recorded by mistake and its principal goes back on the balance.', null, history.length ? el('div', { class: 'table-wrap' }, el('table', null,
+        el('thead', null, el('tr', null, el('th', { text: 'Date' }), el('th', { class: 'amt', text: 'Paid' }), el('th', { class: 'amt', text: 'Principal' }), el('th', { class: 'amt', text: 'Interest' }), el('th', { class: 'amt', text: '' }))),
+        el('tbody', null, history.map((t) => el('tr', null, el('td', { text: fmtDate(t.date, true) }), el('td', { class: 'amt', text: money(-t.amount) }), el('td', { class: 'amt', text: money(t.loan.principal) }), el('td', { class: 'amt muted', text: money(t.loan.interest) }),
+          el('td', { class: 'amt' }, el('button', { type: 'button', class: 'btn small ghost repay-remove', text: 'Remove', 'aria-label': 'Remove the ' + money(-t.amount) + ' repayment on ' + fmtDate(t.date, true), title: 'Remove this repayment and put its principal back on the balance', onclick: () => removeRepayment(t.id) })))))))
         : el('div', { class: 'empty' }, el('p', { text: 'No repayments recorded yet. Use Record repayment when one goes out.' }))));
   }
 

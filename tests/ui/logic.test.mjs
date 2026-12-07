@@ -403,3 +403,18 @@ test('dashboard layouts are cleaned when loaded', () => {
   assert.deepEqual(L.normaliseState({}).settings.layouts, {});
   assert.deepEqual(L.normaliseState({ settings: { layouts: l } }).settings.layouts, l);
 });
+
+test('removing a home loan repayment puts the principal back, and the due date if it was the latest', () => {
+  const st = L.exampleState('2026-12-07');
+  const loanTx = st.transactions.filter((t) => t.loan).sort((a, b) => (a.date < b.date ? -1 : 1));
+  const latest = loanTx[loanTx.length - 1], oldest = loanTx[0];
+  const bal = st.loan.balance, next = st.loan.nextDue;
+  let r = L.removeRepayment(st, latest.id);
+  assert.equal(st.loan.balance, L.round2(bal + latest.loan.principal)); assert.equal(st.loan.nextDue, L.stepBack(next, st.loan.frequency)); assert.equal(r.nextDue, st.loan.nextDue);
+  const next2 = st.loan.nextDue;
+  r = L.removeRepayment(st, oldest.id);
+  assert.equal(r.nextDue, null); assert.equal(st.loan.nextDue, next2);
+  assert.ok(!st.transactions.some((t) => t.id === latest.id || t.id === oldest.id));
+  assert.equal(L.removeRepayment(st, st.transactions.find((t) => !t.loan).id), null);
+  assert.equal(L.stepBack('2026-03-31', 'monthly'), '2026-02-28');
+});

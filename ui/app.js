@@ -424,10 +424,14 @@
   }
   function deleteTx(id) {
     const t = state.transactions.find((x) => x.id === id); if (!t) return;
-    commit((s) => {
-      if (t.loan && s.loan) s.loan.balance = L.round2(s.loan.balance + t.loan.principal);
-      s.transactions = s.transactions.filter((x) => x.id !== id);
-    }, t.loan ? 'Repayment deleted; its principal is back on the loan balance' : 'Transaction deleted');
+    if (t.loan) { removeRepayment(id); return; }
+    commit((s) => { s.transactions = s.transactions.filter((x) => x.id !== id); }, 'Transaction deleted');
+  }
+  // Used by the Repayment history card and by deleting a repayment on the Transactions page. Undo puts it all back.
+  function removeRepayment(id) {
+    let res = null;
+    commit((s) => { res = L.removeRepayment(s, id); }, null);
+    if (res) toast('Repayment removed: ' + money(res.principal) + ' is back on the loan balance' + (res.nextDue ? ', and the next repayment is due ' + fmtDate(res.nextDue, true) + ' again' : ''), lastUndo);
   }
 
   function billForm(b, preset) {
@@ -1148,9 +1152,10 @@
             el('div', null, el('span', { class: 'k', text: 'Finished' }), out.sooner), el('div', null, el('span', { class: 'k', text: 'Minimum repayments finish' }), el('span', { class: 'v', text: base.paysOff ? fmtDate(base.payoffDate, true) : 'Never' }))),
           el('p', { class: 'muted small', text: 'Estimates assume today’s rate and offset balance stay the same.' })),
         chartCardEl),
-      card('Repayment history', 'Recorded repayments, newest first', null, history.length ? el('div', { class: 'table-wrap' }, el('table', null,
-        el('thead', null, el('tr', null, el('th', { text: 'Date' }), el('th', { class: 'amt', text: 'Paid' }), el('th', { class: 'amt', text: 'Principal' }), el('th', { class: 'amt', text: 'Interest' }))),
-        el('tbody', null, history.map((t) => el('tr', null, el('td', { text: fmtDate(t.date, true) }), el('td', { class: 'amt', text: money(-t.amount) }), el('td', { class: 'amt', text: money(t.loan.principal) }), el('td', { class: 'amt muted', text: money(t.loan.interest) }))))))
+      card('Repayment history', 'Recorded repayments, newest first. Remove one recorded by mistake and its principal goes back on the balance.', null, history.length ? el('div', { class: 'table-wrap' }, el('table', null,
+        el('thead', null, el('tr', null, el('th', { text: 'Date' }), el('th', { class: 'amt', text: 'Paid' }), el('th', { class: 'amt', text: 'Principal' }), el('th', { class: 'amt', text: 'Interest' }), el('th', { class: 'amt', text: '' }))),
+        el('tbody', null, history.map((t) => el('tr', null, el('td', { text: fmtDate(t.date, true) }), el('td', { class: 'amt', text: money(-t.amount) }), el('td', { class: 'amt', text: money(t.loan.principal) }), el('td', { class: 'amt muted', text: money(t.loan.interest) }),
+          el('td', { class: 'amt' }, el('button', { type: 'button', class: 'btn small ghost repay-remove', text: 'Remove', 'aria-label': 'Remove the ' + money(-t.amount) + ' repayment on ' + fmtDate(t.date, true), title: 'Remove this repayment and put its principal back on the balance', onclick: () => removeRepayment(t.id) })))))))
         : el('div', { class: 'empty' }, el('p', { text: 'No repayments recorded yet. Use Record repayment when one goes out.' }))));
   }
 

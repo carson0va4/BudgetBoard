@@ -349,6 +349,8 @@ button.cal-day:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .upd-dock { position: fixed; bottom: 22px; left: calc(216px + (100vw - 216px) / 2); transform: translateX(-50%); width: min(680px, calc(100vw - 216px - 48px)); z-index: 30;
   display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 12px 16px; border-radius: 12px; font-size: 14px;
   background: var(--surface); border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line)); box-shadow: 0 10px 34px rgb(0 0 0 / .35); }
+.btn.repay-remove { color: var(--ink-3); }
+tr:hover .btn.repay-remove, .btn.repay-remove:focus-visible { color: var(--bad); }
 .upd-dock .upd-text { flex: 1 1 260px; min-width: 0; }
 .upd-dock .upd-meter { flex: 1 1 180px; max-width: 260px; }
 .upd-dock.failed { border-color: var(--bad); }

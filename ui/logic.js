@@ -52,6 +52,30 @@ const BudgetLogic = (() => {
     const last = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate();
     t.setDate(Math.min(day, last)); return iso(t);
   }
+  // One period earlier: the opposite of advance().
+  function stepBack(s, freq) {
+    switch (freq) {
+      case 'weekly': return addDays(s, -7);
+      case 'fortnightly': return addDays(s, -14);
+      case 'monthly': return addMonths(s, -1);
+      case 'quarterly': return addMonths(s, -3);
+      case 'yearly': return addMonths(s, -12);
+      default: return s;
+    }
+  }
+  // Takes a recorded home loan repayment back out: its principal goes back on the balance and, if it was the
+  // latest one, the next due date moves back the period that recording it moved forward. Returns what changed.
+  function removeRepayment(state, txId) {
+    const t = state.transactions.find((x) => x.id === txId); if (!t || !t.loan) return null;
+    const latest = !state.transactions.some((x) => x.loan && x.id !== t.id && (x.date > t.date || (x.date === t.date && state.transactions.indexOf(x) > state.transactions.indexOf(t))));
+    let nextDue = null;
+    if (state.loan) {
+      state.loan.balance = round2(state.loan.balance + (Number(t.loan.principal) || 0));
+      if (latest && parseDate(state.loan.nextDue)) { const back = stepBack(state.loan.nextDue, state.loan.frequency); if (back >= t.date) { state.loan.nextDue = back; nextDue = back; } }
+    }
+    state.transactions = state.transactions.filter((x) => x.id !== txId);
+    return { principal: round2(Number(t.loan.principal) || 0), nextDue };
+  }
   function daysBetween(a, b) { return Math.round((parseDate(b) - parseDate(a)) / 86400000); }
   function advance(s, freq) {
     switch (freq) {
@@ -1209,7 +1233,7 @@ const BudgetLogic = (() => {
     return rows.map((r, i) => r.map((v, j) => (i > 0 && j === 3 ? v : q(v))).join(',')).join('\n');
   }
 
-  return { LAYOUT_WIDTHS, normaliseLayouts, monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
+  return { stepBack, removeRepayment, LAYOUT_WIDTHS, normaliseLayouts, monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
     round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, cashflow, budgetStatus, summary,
     nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, cleanMap, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, monthBoundsKey, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, IMPORT_MAX_ROWS, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, superRates, superAge, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, defaultCategories, toCSV };
 })();

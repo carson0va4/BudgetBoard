@@ -8,6 +8,14 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-07
+
+### Added
+- Home loan: each row in **Repayment history** has a **Remove** button, for a repayment recorded by mistake. Its principal goes back on the loan balance. If it was the latest repayment, the next due date moves back the period that recording it moved forward. The message says what changed and has Undo.
+
+### Fixed
+- Deleting a home loan repayment from the Transactions page now also moves the next due date back when it was the latest repayment (it already put the principal back).
+
 ## [0.21.4] - 2026-12-07
 
 ### Changed
@@ -262,6 +270,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.22.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.22.0
 [0.21.4]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.21.4
 [0.21.3]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.21.3
 [0.21.2]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.21.2
