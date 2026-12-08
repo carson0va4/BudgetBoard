@@ -8,6 +8,20 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-08
+
+### Changed
+- **Faster everywhere, especially Transactions.** Measured with 5,000 transactions: opening Transactions went from about 530 ms to 45 ms; searching from up to 470 ms a keystroke to about 35 ms (it now waits a moment after you stop typing); changing a row's category from 510 ms to 65 ms; Preferences and Import from over 200 ms to under 20 ms. The page draws about a tenth as much.
+- Transactions shows 100 rows at a time with **Show more** and **Show all**, so older transactions can always be reached (before, only the latest 400 could be seen).
+- Each row's category looks the same but becomes a dropdown only when you click it (or press Enter).
+
+### Fixed
+- The app kept at most 5,000 transactions and quietly dropped the oldest beyond that when it next loaded. It now keeps up to 50,000, and if that's ever reached it keeps the newest.
+- If the browser's own copy of the data couldn't be saved (because it was full), an older copy could be mistaken for newer data at the next start. A copy that can't be saved is now cleared instead.
+
+### Removed
+- Unused styles and internal exports.
+
 ## [0.26.2] - 2026-12-07
 
 ### Fixed
@@ -318,6 +332,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.27.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.27.0
 [0.26.2]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.26.2
 [0.26.1]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.26.1
 [0.26.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.26.0

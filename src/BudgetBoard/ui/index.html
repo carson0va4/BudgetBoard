@@ -128,7 +128,6 @@ button.tile:hover { border-color: var(--ink-4); }
 .card-head > div:first-child { flex: 1 1 260px; min-width: 0; }
 .card-foot { border-top: 1px solid var(--line); padding-top: 10px; font-size: 13px; color: var(--ink-3); display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .empty { color: var(--ink-3); font-size: 14px; padding: 18px 0; text-align: center; display: grid; gap: 10px; justify-items: center; }
-.section-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 
 /* Rows */
 .rows { display: flex; flex-direction: column; }
@@ -242,9 +241,11 @@ details.tableview table { margin-top: 8px; font-size: 13px; }
 .import-table tr.dup td:nth-child(3) .muted { color: var(--warn-ink); }
 .cat-pick { display: flex; gap: 6px; align-items: center; }
 .cat-pick select { min-width: 150px; padding: 5px 8px; font-size: 13.5px; }
-.rule-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--grid); }
-.rule-row:first-child { border-top: 0; }
-.rule-row input[type="text"] { width: 180px; }
+.tx-cat-btn { min-width: 150px; max-width: 240px; padding: 5px 26px 5px 8px; font: inherit; font-size: 13.5px; text-align: left; color: var(--ink); background: var(--surface) no-repeat right 9px center / 9px 6px; background-image: linear-gradient(45deg, transparent 50%, var(--ink-3) 50%), linear-gradient(-45deg, transparent 50%, var(--ink-3) 50%); background-size: 5px 5px, 5px 5px; background-position: right 13px center, right 8px center; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tx-cat-btn:hover { border-color: var(--ink-4); }
+.tx-cat-btn:focus-visible { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.tx-more { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px; }
+.tx-more:empty { display: none; }
 .choice-row { display: grid; grid-template-columns: minmax(200px, 260px) 1fr minmax(170px, 220px) auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--grid); }
 .choice-row:first-child { border-top: 0; }
 #nav a[hidden] { display: none; }
@@ -437,7 +438,7 @@ body.on-import #toast { bottom: 96px; }
   .import-table td:nth-child(3) { grid-column: 2 / 4; grid-row: 2; }
   .import-table td:nth-child(5) { grid-column: 2 / 4; grid-row: 3; }
   .import-table td:nth-child(6) { grid-column: 2 / 4; grid-row: 4; }
-  .cat-pick select { flex: 1; }
+  .cat-pick select, .cat-pick .tx-cat-btn { flex: 1; max-width: none; }
 }
 code { font-size: 13px; background: var(--surface-2); border: 1px solid var(--grid); border-radius: 5px; padding: 1px 6px; }
 
@@ -560,7 +561,7 @@ const BudgetLogic = (() => {
   const SOON_DAYS = 14;              // "due soon" window for the summary tile
   const BUDGET_WARN = 0.9;           // spend/limit ratio that shows "Close to limit"
   const LOAN_MAX_YEARS = 40;         // forecast stops here if a loan never pays off
-  const MAX_TRANSACTIONS = 5000;     // import/storage ceiling
+  const MAX_TRANSACTIONS = 50000;    // storage ceiling (about 7 MB of data); the newest are kept if it's ever reached
   const SLOTS = 8;                   // categorical colour slots (9th+ folds into "Other")
   const PHOTO_MAX_CHARS = 3000000;   // largest house photo kept in the data (about 2 MB of image)
 
@@ -1157,8 +1158,15 @@ const BudgetLogic = (() => {
   }
   // A short, stable name for a merchant: "WOOLWORTHS 1234 SYDNEY NSW Card xx1234" → "woolworths sydney".
   const NOISE = /\b(visa|mastercard|eftpos|debit|credit|card|purchase|pos|direct|dd|tfr|transfer|payment|osko|bpay|value|date|pty|ltd|aus|au|australia|nsw|vic|qld|wa|sa|tas|act|nt|ref|receipt|online|internet|banking|from|to|xx)\b/g;
+  // The shop part of a description, remembered per description (it's asked for many times over the same rows).
+  const merchantCache = new Map();
   function merchantKey(desc) {
-    return String(desc || '').toLowerCase()
+    const k = String(desc || ''); let v = merchantCache.get(k);
+    if (v === undefined) { if (merchantCache.size > 20000) merchantCache.clear(); v = merchantKeyOf(k); merchantCache.set(k, v); }
+    return v;
+  }
+  function merchantKeyOf(desc) {
+    return desc.toLowerCase()
       .replace(/\b\d{1,2}[/.-]\d{1,2}([/.-]\d{2,4})?\b/g, ' ').replace(/x{2,}\d+/g, ' ').replace(/#\S*/g, ' ').replace(/\*/g, ' ')
       .replace(/[^a-z& ]+/g, ' ').replace(NOISE, ' ').replace(/\s+/g, ' ').trim().split(' ').filter((w) => w.length > 1).slice(0, 3).join(' ');
   }
@@ -1170,7 +1178,21 @@ const BudgetLogic = (() => {
     const broad = ['uber', 'apple', 'google', 'amazon', 'paypal', 'square', 'the', 'microsoft', 'ebay'];
     return (w[0].length >= 4 && !broad.includes(w[0])) || w.length === 1 ? w[0] : w.slice(0, 2).join(' ');
   }
-  const wordHas = (text, pat) => { if (!pat) return false; const t = ' ' + String(text).toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ') + ' '; return t.includes(' ' + pat.toLowerCase().trim() + ' ') || (pat.length >= 5 && t.includes(' ' + pat.toLowerCase().trim())); };
+  // Descriptions are matched as " word word " text. The cleaned-up form of each description is remembered, because
+  // rules are checked against the same descriptions over and over (imports, the rules card, broad-rule checks).
+  const normCache = new Map();
+  function normWords(text) {
+    const k = String(text); let t = normCache.get(k);
+    if (t === undefined) { if (normCache.size > 20000) normCache.clear(); t = ' ' + k.toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ') + ' '; normCache.set(k, t); }
+    return t;
+  }
+  const patCache = new Map();
+  function patForms(pat) {
+    let f = patCache.get(pat);
+    if (!f) { if (patCache.size > 2000) patCache.clear(); const p = pat.toLowerCase().trim(); f = { whole: ' ' + p + ' ', start: pat.length >= 5 ? ' ' + p : null }; patCache.set(pat, f); }
+    return f;
+  }
+  const wordHas = (text, pat) => { if (!pat) return false; const t = normWords(text), f = patForms(pat); return t.includes(f.whole) || (f.start !== null && t.includes(f.start)); };
   // Common Australian merchants → the app's default categories. Only used when that category still exists.
   const MERCHANT_WORDS = [
     ['loan', ['home loan', 'mortgage', 'loan repayment']],
@@ -1217,10 +1239,17 @@ const BudgetLogic = (() => {
   // category those transactions are in. A rule you chose to keep (`keep` equals its pattern) isn't listed.
   function broadRules(state) {
     const cats = new Set(state.categories.map((c) => c.id)); const out = [];
+    // Which rule decides each transaction, worked out once (a rule only decides rows it matches).
+    const decided = new Map();
+    if ((state.rules || []).length) for (const t of state.transactions) {
+      if (t.loan || !t.categoryId || !cats.has(t.categoryId)) continue;
+      const r = ruleFor(state, t.description); if (!r) continue;
+      let a = decided.get(r.id); if (!a) decided.set(r.id, (a = [])); a.push(t);
+    }
     const shops = (rows) => { const m = new Map(); for (const t of rows) { const k = merchantKey(t.description) || String(t.description).toLowerCase(); const g = m.get(k) || { key: k, example: t.description, categoryId: t.categoryId, count: 0 }; g.count++; m.set(k, g); } return [...m.values()].sort((a, b) => b.count - a.count || a.key.localeCompare(b.key)); };
     for (const r of state.rules || []) {
       if (!cats.has(r.categoryId) || r.keep === r.pattern) continue;
-      const rows = state.transactions.filter((t) => !t.loan && t.categoryId && cats.has(t.categoryId) && wordHas(t.description, r.pattern) && (ruleFor(state, t.description) || {}).id === r.id);
+      const rows = decided.get(r.id) || [];
       const on = rows.filter((t) => t.categoryId === r.categoryId), off = rows.filter((t) => t.categoryId !== r.categoryId);
       if (!off.length) continue;
       let pattern = null;
@@ -1739,7 +1768,7 @@ const BudgetLogic = (() => {
     const loan = { enabled: !!l.enabled, name: str(l.name, 60) || 'Home loan', balance: num(l.balance, 0), originalBalance: num(l.originalBalance, 0), rate: num(l.rate, 0, 30),
       frequency: LOAN_FREQS.includes(l.frequency) ? l.frequency : 'monthly', repayment: num(l.repayment, 0), offset: num(l.offset, 0), extra: num(l.extra, 0),
       nextDue: parseDate(l.nextDue) ? l.nextDue : null, categoryId: catIds.has(l.categoryId) ? l.categoryId : null, photo: validPhoto(l.photo) ? l.photo : null };
-    const transactions = (Array.isArray(o.transactions) ? o.transactions : []).filter((t) => t && idOk(t.id) && parseDate(t.date)).slice(0, MAX_TRANSACTIONS).map((t) => {
+    const transactions = (Array.isArray(o.transactions) ? o.transactions : []).filter((t) => t && idOk(t.id) && parseDate(t.date)).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).slice(0, MAX_TRANSACTIONS).map((t) => {
       const r = { id: t.id, date: t.date, description: str(t.description, 80), amount: round2(num(t.amount)), categoryId: catIds.has(t.categoryId) ? t.categoryId : null };
       if (t.billId && idOk(t.billId)) r.billId = t.billId;
       if (t.acct && idOk(t.acct)) r.acct = t.acct;
@@ -1866,9 +1895,7 @@ const BudgetLogic = (() => {
     return rows.map((r, i) => r.map((v, j) => (i > 0 && j === 3 ? v : q(v))).join(',')).join('\n');
   }
 
-  return { syncSwitchItems, broadRules, stepBack, removeRepayment, LAYOUT_WIDTHS, normaliseLayouts, monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
-    round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, cashflow, budgetStatus, summary,
-    nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, cleanMap, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, monthBoundsKey, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, IMPORT_MAX_ROWS, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, superRates, superAge, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, defaultCategories, toCSV };
+  return { syncSwitchItems, broadRules, stepBack, removeRepayment, LAYOUT_WIDTHS, normaliseLayouts, monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, familyIds, rollUp, budgetTotal, switchPeople, startSwitch, rescanSwitch, switchProgress, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, budgetStatus, summary, nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, toCSV };
 })();
 if (typeof module !== 'undefined') module.exports = BudgetLogic;
 
@@ -1878,7 +1905,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
 (() => {
   'use strict';
   const L = BudgetLogic;
-  const APP_VERSION = '0.26.2';  // filled in from Directory.Build.props by ui/build.py
+  const APP_VERSION = '0.27.0';  // filled in from Directory.Build.props by ui/build.py
 
   // ---- Tweakable constants ----
   const TEAL = '#0e7f81';               // default accent (custom accent overrides it)
@@ -1890,7 +1917,8 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
   const PHOTO_QUALITY = 0.82;                     // JPEG quality for the stored photo
   const DATA_FILE_NAME = 'budget-board-data.json'; // suggested name for your data file
   const DATA_FILE_MAX_BYTES = 20 * 1024 * 1024;    // refuse to open data files bigger than this
-  const TABLE_ROWS = 400;               // transactions shown at once
+  const TABLE_ROWS = 100;               // transactions drawn at once on the Transactions page (Show more adds this many)
+  const SEARCH_DELAY_MS = 150;          // wait this long after the last key before searching
   const CURRENCIES = { AUD: 'en-AU', NZD: 'en-NZ', USD: 'en-US', CAD: 'en-CA', GBP: 'en-GB', EUR: 'en-IE' };
   const LS = { state: 'budgetboard.state', savedAt: 'budgetboard.savedAt', theme: 'budgetboard.theme', accentMode: 'budgetboard.accentMode', accentCustom: 'budgetboard.accentCustom' };
   // Saving straight to a file needs the File System Access API (Edge and Chrome; not Firefox).
@@ -1915,6 +1943,13 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
+  // The browser keeps a copy of the data too. If it can't (it's full), the old copy and its time are removed, so a
+  // stale copy is never mistaken for newer data when the app starts.
+  function saveLocalCopy(at) {
+    if (lsSet(LS.state, serialise())) { lsSet(LS.savedAt, at || new Date().toISOString()); return true; }
+    try { localStorage.removeItem(LS.state); localStorage.removeItem(LS.savedAt); } catch (e) { /* storage unavailable */ }
+    return false;
+  }
 
   // ---- DOM helper: user text always goes in as text nodes ----
   function el(tag, attrs, ...kids) {
@@ -1942,7 +1977,9 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     try { return L.normaliseState(JSON.parse(raw)); } catch (e) { return null; }
   }
   const serialise = () => JSON.stringify(state);
-  function sortTx() { state.transactions.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)); }
+  // Every change to the data (commit, undo, load) goes through sortTx, so `rev` tells cached results when to refresh.
+  let rev = 0;
+  function sortTx() { rev++; state.transactions.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)); }
   const fileName = () => (fileHandle && fileHandle.name) || DATA_FILE_NAME;
 
   // ---- Tiny IndexedDB key/value store: remembers which data file you picked ----
@@ -1972,7 +2009,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     next.isExample = false;
     const local = loadLocal(); const localAt = lsGet(LS.savedAt); const fileAt = typeof parsed.savedAt === 'string' ? parsed.savedAt : '';
     if (preferNewer && local && !local.isExample && localAt && fileAt && localAt > fileAt) { state = local; sortTx(); hostSave(); return true; }
-    state = next; sortTx(); lsSet(LS.state, serialise()); lsSet(LS.savedAt, fileAt || new Date().toISOString());
+    state = next; sortTx(); saveLocalCopy(fileAt);
     return true;
   }
   function onHostMessage(m) {
@@ -1994,7 +2031,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
         if (!isStr(m.path, 1024) || !(m.data === null || isStr(m.data, 30000000))) return;
         desktop.path = m.path; fileError = null;
         if (m.data) { if (adoptFileData(m.data, false)) toast('Opened ' + fileBase()); }
-        else { state.isExample = false; lsSet(LS.state, serialise()); hostSave(); toast('Now saving to ' + desktop.path); }
+        else { state.isExample = false; saveLocalCopy(); hostSave(); toast('Now saving to ' + desktop.path); }
         render(); break;
       }
       case 'windowsAccent': if (validHex(m.hex)) { desktop.windowsAccent = m.hex; if (lsGet(LS.accentMode) === 'windows') { applyAccent(); render(); } } break;
@@ -2020,8 +2057,9 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
 
   // ---- Save: browser copy right away, data file shortly after ----
   function persist() {
+    rev++; // anything saved may have changed what cached results depend on
     if (state.isExample) { setChip(); return; }
-    lsSet(LS.state, serialise()); lsSet(LS.savedAt, new Date().toISOString());
+    saveLocalCopy();
     if (HOST) { desktop.dirty = true; clearTimeout(saveTimer); if (desktop.ready) { saveTimer = setTimeout(hostSave, SAVE_DELAY_MS); setChip('saving'); } return; }
     if (fileStatus === 'connected') { clearTimeout(saveTimer); saveTimer = setTimeout(writeFile, SAVE_DELAY_MS); setChip('saving'); }
     else setChip();
@@ -2051,14 +2089,14 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     const localAt = lsGet(LS.savedAt); const fileAt = typeof parsed.savedAt === 'string' ? parsed.savedAt : '';
     // Keep whichever copy is newer: edits made while the file was disconnected aren't lost.
     if (localAt && fileAt && localAt > fileAt && loadLocal() && !loadLocal().isExample) { state = loadLocal(); sortTx(); return 'local-newer'; }
-    state = next; sortTx(); lsSet(LS.state, serialise()); lsSet(LS.savedAt, fileAt || new Date().toISOString());
+    state = next; sortTx(); saveLocalCopy(fileAt);
     return 'loaded';
   }
   async function useHandle(h, how) {
     fileHandle = h; await idbSet('fileHandle', h);
     try {
       const r = await readFile(); fileStatus = 'connected'; fileError = null;
-      if (r !== 'loaded') { lsSet(LS.state, serialise()); lsSet(LS.savedAt, new Date().toISOString()); await writeFile(); }
+      if (r !== 'loaded') { saveLocalCopy(); await writeFile(); }
       render(); toast(how === 'new' ? 'Now saving to ' + fileName() : r === 'local-newer' ? 'Connected. This browser had newer changes, so they were written to ' + fileName() : 'Opened ' + fileName());
     } catch (e) { fileStatus = 'error'; fileError = e.message || 'Couldn’t open that file.'; render(); }
   }
@@ -2107,7 +2145,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
   function commit(mutate, message, opts) {
     const before = serialise();
     mutate(state); L.syncSwitchItems(state); sortTx(); persist(); render();
-    lastUndo = () => { state = L.normaliseState(JSON.parse(before)); persist(); render(); toast('Undone'); lastUndo = null; };
+    lastUndo = () => { state = L.normaliseState(JSON.parse(before)); sortTx(); persist(); render(); toast('Undone'); lastUndo = null; };
     if (message) toast(message, opts && opts.noUndo ? null : lastUndo);
   }
   function undoLast() { if (lastUndo) lastUndo(); }
@@ -2133,7 +2171,14 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
   }
   const money = (n, kind) => fmt(kind || 'cents').format(n || 0);
   const signed = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + money(Math.abs(n));
-  function fmtDate(s, withYear) { const d = L.parseDate(s); if (!d) return '—'; return d.toLocaleDateString('en-AU', withYear ? { day: 'numeric', month: 'short', year: 'numeric' } : { weekday: 'short', day: 'numeric', month: 'short' }); }
+  // Formatting dates is slow when a new formatter is made each time, so the two formatters and the results are kept.
+  const DATE_FMT = [new Intl.DateTimeFormat('en-AU', { weekday: 'short', day: 'numeric', month: 'short' }), new Intl.DateTimeFormat('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })];
+  const dateText = new Map();
+  function fmtDate(s, withYear) {
+    const k = (withYear ? 'y' : 'n') + s; let out = dateText.get(k);
+    if (out === undefined) { const d = L.parseDate(s); out = d ? DATE_FMT[withYear ? 1 : 0].format(d) : '—'; if (dateText.size > 5000) dateText.clear(); dateText.set(k, out); }
+    return out;
+  }
   function relDays(s) {
     const n = L.daysBetween(today(), s);
     if (n === 0) return 'Due today'; if (n === 1) return 'Due tomorrow'; if (n > 1) return 'Due in ' + n + ' days';
@@ -2286,7 +2331,16 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     return state.transactions.filter((x) => x.id !== t.id && !x.loan && (x.categoryId || null) === (t.categoryId || null) && (L.merchantKey(x.description) === k || (wide && L.rulePatternFor(x.description) === w)));
   }
   // Category picker in the Transactions table: changes this transaction and the same shop's others that were in the same category.
+  // In long lists each row shows its category as a button that looks like a dropdown. The real dropdown is only
+  // made when you use it: building one with every category for hundreds of rows made the page slow to draw.
   function txCatSelect(t) {
+    const label = t.categoryId && cat(t.categoryId) ? catFull(t.categoryId) : 'Uncategorised';
+    const b = el('button', { type: 'button', class: 'tx-cat-btn', 'aria-haspopup': 'listbox', 'aria-label': 'Category for ' + t.description + ': ' + label + '. Change it', text: label,
+      onclick: (e) => { e.stopPropagation(); const sel = txCatDropdown(t); b.replaceWith(sel); sel.focus(); try { if (sel.showPicker) sel.showPicker(); } catch (err) { /* opening needs a click; focus is enough */ } },
+      onkeydown: (e) => e.stopPropagation() });
+    return el('div', { class: 'cat-pick' }, catDot(t.categoryId), b);
+  }
+  function txCatDropdown(t) {
     const s = el('select', { class: 'tx-cat', 'aria-label': 'Category for ' + t.description, onclick: (e) => e.stopPropagation(), onkeydown: (e) => e.stopPropagation(),
       onchange: (e) => {
         if (e.target.value === NEW_CAT) { e.target.value = t.categoryId || ''; categoryForm(null, { kind: t.amount > 0 ? 'income' : 'spend', onCreated: move }); return; }
@@ -2299,7 +2353,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
       toast(msg, lastUndo, ruleOffer(t.description, to));
     }
     s.value = t.categoryId || '';
-    return el('div', { class: 'cat-pick' }, catDot(t.categoryId), s);
+    return s;
   }
   // After a quick category change, offer to turn it into a rule, so future imports sort that shop the same way
   // and it shows up in Category rules. Nothing is offered if a rule already sends this shop there.
@@ -2875,10 +2929,15 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
       !layout.some((x) => x.id.startsWith('chart:')) ? el('div', { class: 'card' }, el('div', { class: 'empty' }, el('p', { text: 'No charts yet.' }), btn('Add a chart', () => chartForm(), 'primary'))) : null);
   }
 
+  // Lower-cased descriptions are kept between searches (keyed by the description text itself).
+  const lowerDesc = new Map();
+  const lower = (d) => { let v = lowerDesc.get(d); if (v === undefined) { if (lowerDesc.size > 20000) lowerDesc.clear(); v = d.toLowerCase(); lowerDesc.set(d, v); } return v; };
   function filteredTx() {
-    const q = ui.txSearch.toLowerCase();
+    const q = ui.txSearch.trim().toLowerCase();
     const g = ui.txRange; const tIds = g ? L.transferIds(state) : null;
-    return state.transactions.filter((t) => (!g || inTxRange(t, g, tIds)) && (ui.txMonth === 'all' || L.monthKey(t.date) === ui.txMonth) && (ui.txCat === 'all' || (ui.txCat === 'none' ? !t.categoryId : t.categoryId === ui.txCat || L.topCatId(state, t.categoryId) === ui.txCat)) && (!q || t.description.toLowerCase().includes(q)));
+    const month = ui.txMonth === 'all' ? null : ui.txMonth;
+    const fam = ui.txCat === 'all' || ui.txCat === 'none' ? null : new Set(L.familyIds(state, [ui.txCat]));
+    return state.transactions.filter((t) => (!month || t.date.startsWith(month)) && (!fam ? (ui.txCat !== 'none' || !t.categoryId) : fam.has(t.categoryId)) && (!q || lower(t.description).includes(q)) && (!g || inTxRange(t, g, tIds)));
   }
   function pageTransactions() {
     const months = [...new Set(state.transactions.map((t) => L.monthKey(t.date)))].sort().reverse();
@@ -2889,18 +2948,31 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     const catSel = el('select', { id: 'txCat', 'aria-label': 'Category', onchange: (e) => { ui.txCat = e.target.value; updateTable(); } },
       el('option', { value: 'all', text: 'All categories' }), catOrdered(state.categories).map((c) => el('option', { value: c.id, text: c.parentId ? catFull(c.id) : c.name + (state.categories.some((k) => k.parentId === c.id) ? ' (incl. subcategories)' : '') })), el('option', { value: 'none', text: 'Uncategorised' }));
     catSel.value = ui.txCat;
-    const search = el('input', { id: 'txSearch', type: 'search', placeholder: 'Search descriptions', value: ui.txSearch, 'aria-label': 'Search descriptions', oninput: (e) => { ui.txSearch = e.target.value; updateTable(); } });
-    const sumLine = el('p', { class: 'muted small' }); const host = el('div', { class: 'table-wrap' });
+    let searchTimer = null;
+    const search = el('input', { id: 'txSearch', type: 'search', placeholder: 'Search descriptions', value: ui.txSearch, 'aria-label': 'Search descriptions',
+      oninput: (e) => { ui.txSearch = e.target.value; clearTimeout(searchTimer); searchTimer = setTimeout(updateTable, e.target.value ? SEARCH_DELAY_MS : 0); } });
+    const sumLine = el('p', { class: 'muted small', 'aria-live': 'polite' }); const host = el('div', { class: 'table-wrap' });
+    let shown = TABLE_ROWS;
+    const txRow = (t) => el('tr', { class: 'click', tabindex: '0', onclick: () => txForm(t), onkeydown: (e) => { if (e.key === 'Enter') txForm(t); } },
+      el('td', { class: 'num', text: fmtDate(t.date, true) }), el('td', null, t.description, t.billId ? el('span', { class: 'pill auto', style: 'margin-left:8px', text: 'Bill' }) : null, t.loan ? el('span', { class: 'pill auto', style: 'margin-left:8px', text: money(t.loan.principal, 'whole') + ' principal' }) : null),
+      el('td', null, t.loan ? catLabel(t.categoryId) : txCatSelect(t)), el('td', { class: 'amt ' + (t.amount >= 0 ? 'pos' : ''), text: signed(t.amount) }));
     function updateTable() {
+      shown = TABLE_ROWS;
       const rows = filteredTx(); const tIds = L.transferIds(state); let tin = 0, tout = 0, nT = 0; for (const t of rows) { if (tIds.has(t.categoryId)) { nT++; continue; } if (t.amount >= 0) tin += t.amount; else tout -= t.amount; }
       sumLine.textContent = rows.length + (rows.length === 1 ? ' transaction' : ' transactions') + ' · in ' + money(tin) + ' · out ' + money(tout) + ' · net ' + signed(L.round2(tin - tout)) + (nT ? ' · ' + nT + (nT === 1 ? ' transfer' : ' transfers') + ' between your accounts not counted' : '');
       if (!rows.length) { host.replaceChildren(el('div', { class: 'empty' }, el('p', { text: state.transactions.length ? 'No transactions match these filters.' : 'No transactions yet.' }))); return; }
+      const tbody = el('tbody', null, rows.slice(0, shown).map(txRow));
+      const more = el('div', { class: 'tx-more' });
+      const drawMore = () => {
+        if (rows.length <= shown) { more.replaceChildren(); return; }
+        const next = Math.min(TABLE_ROWS, rows.length - shown);
+        more.replaceChildren(el('span', { class: 'muted small', text: 'Showing ' + shown + ' of ' + rows.length + '.' }),
+          btn('Show ' + next + ' more', () => { tbody.append(...rows.slice(shown, shown + next).map(txRow)); shown += next; drawMore(); }, 'small'),
+          rows.length - shown > next ? btn('Show all', () => { tbody.append(...rows.slice(shown).map(txRow)); shown = rows.length; drawMore(); }, 'small ghost') : null);
+      };
       host.replaceChildren(el('table', null,
-        el('thead', null, el('tr', null, el('th', { text: 'Date' }), el('th', { text: 'Description' }), el('th', { text: 'Category' }), el('th', { class: 'amt', text: 'Amount' }))),
-        el('tbody', null, rows.slice(0, TABLE_ROWS).map((t) => el('tr', { class: 'click', tabindex: '0', onclick: () => txForm(t), onkeydown: (e) => { if (e.key === 'Enter') txForm(t); } },
-          el('td', { class: 'num', text: fmtDate(t.date, true) }), el('td', null, t.description, t.billId ? el('span', { class: 'pill auto', style: 'margin-left:8px', text: 'Bill' }) : null, t.loan ? el('span', { class: 'pill auto', style: 'margin-left:8px', text: money(t.loan.principal, 'whole') + ' principal' }) : null),
-          el('td', null, t.loan ? catLabel(t.categoryId) : txCatSelect(t)), el('td', { class: 'amt ' + (t.amount >= 0 ? 'pos' : ''), text: signed(t.amount) }))))));
-      if (rows.length > TABLE_ROWS) host.append(el('p', { class: 'muted small', style: 'padding:10px', text: 'Showing the latest ' + TABLE_ROWS + '. Narrow the filters to see older ones.' }));
+        el('thead', null, el('tr', null, el('th', { text: 'Date' }), el('th', { text: 'Description' }), el('th', { text: 'Category' }), el('th', { class: 'amt', text: 'Amount' }))), tbody), more);
+      drawMore();
     }
     updateTable();
     return el('div', { class: 'stack' }, el('section', { class: 'card' },
@@ -3065,7 +3137,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
 
   // ---- Regular payments that aren't bills yet ----
   function recurringCard() {
-    const found = L.findRecurring(state, today());
+    const found = recurringNow();
     if (!found.length) return null;
     return card('Looks like regular payments', 'These repeat on a schedule but aren’t bills yet. Add them so they show up in Upcoming bills and the monthly plan.', null,
       el('div', { class: 'rows' }, found.slice(0, 12).map((r) => el('div', { class: 'row' },
@@ -3612,7 +3684,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     const rows = imp.prep; let res = null;
     commit((s) => { res = L.applyImport(s, rows, { rules: newRules, layout, today: today(), newId: (p) => p + uid() }); if (s.isExample) s.isExample = false; }, null);
     const parts = [res.billsPaid ? res.billsPaid + (res.billsPaid === 1 ? ' bill' : ' bills') + ' marked paid' : '', res.loanPaid ? res.loanPaid + ' loan repayment' + (res.loanPaid === 1 ? '' : 's') : '', res.transfers ? res.transfers + ' transfer' + (res.transfers === 1 ? '' : 's') : '', res.rules ? res.rules + (res.rules === 1 ? ' rule' : ' rules') + ' saved' : ''].filter(Boolean);
-    const regular = L.findRecurring(state, today()).length;
+    const regular = recurringNow().length;
     imp = null; ui.txMonth = 'all'; ui.txCat = 'all'; ui.txSearch = ''; ui.txRange = null; goto('transactions');
     toast('Imported ' + res.added + (res.added === 1 ? ' transaction' : ' transactions') + (parts.length ? ' · ' + parts.join(' · ') : '') + (regular ? ' · ' + regular + ' regular payment' + (regular === 1 ? '' : 's') + ' found on the Bills page' : ''), () => { undoLast(); });
   }
@@ -3658,7 +3730,10 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     return out;
   }
   // Rules that also catch shops you've put in other categories (worked out once per redraw of the card).
-  let broadCache = [];
+  let broadCache = [], broadRev = -1;
+  // Regular payments found in the transactions, kept until the data changes or the day does.
+  let recurCache = null, recurKey = '';
+  const recurringNow = () => { const k = rev + '|' + today(); if (recurKey !== k) { recurCache = L.findRecurring(state, today()); recurKey = k; } return recurCache; };
   function broadReview() {
     const dlg = $('dlg');
     const shopList = (list, withCat) => el('ul', { class: 'broad-shops' }, list.slice(0, 4).map((g) => el('li', null, el('span', { class: 'broad-shop', text: g.example }), g.count > 1 ? el('span', { class: 'muted', text: ' ×' + g.count }) : null, withCat ? el('span', { class: 'broad-cat' }, ' → ', catLabel(g.categoryId)) : null)),
@@ -3765,7 +3840,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     const rules = state.rules || [];
     const uncategorised = state.transactions.filter((t) => !t.categoryId).length;
     const groups = ruleGroups(rules).length;
-    broadCache = rules.length ? L.broadRules(state) : [];
+    if (broadRev !== rev) { broadCache = rules.length ? L.broadRules(state) : []; broadRev = rev; }
     const box = el('div', { class: 'rule-list' }, rules.length ? rulesList() : null);
     const warn = broadCache.length ? el('div', { class: 'rule-warn', role: 'note' }, el('span', { class: 'rule-warn-mark', 'aria-hidden': 'true', text: '!' }),
       el('span', { text: (broadCache.length === 1 ? '1 rule also catches' : broadCache.length + ' rules also catch') + ' shops you’ve put in other categories.' }), btn('Review', broadReview, 'small')) : null;

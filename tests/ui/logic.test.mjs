@@ -493,3 +493,14 @@ test('editing a bill updates its switching checklist item, keeping ticks', () =>
   const back = L.normaliseState(JSON.parse(JSON.stringify(s)));
   assert.equal(back.switch.items.find((i) => i.billId === 'kip').amount, 65);
 });
+
+test('loading keeps up to 50,000 transactions, and the newest if there are more', () => {
+  const s = L.emptyState();
+  const mk = (i, date) => ({ id: 't' + i, date, description: 'Shop ' + i, amount: -1, categoryId: null });
+  s.transactions = Array.from({ length: 6000 }, (_, i) => mk(i, '2020-01-01'));
+  assert.equal(L.normaliseState(JSON.parse(JSON.stringify(s))).transactions.length, 6000);
+  s.transactions = Array.from({ length: 50001 }, (_, i) => mk(i, i === 0 ? '2026-12-01' : '2020-01-01')).reverse(); // newest last in the file
+  const n = L.normaliseState(JSON.parse(JSON.stringify(s)));
+  assert.equal(n.transactions.length, 50000);
+  assert.ok(n.transactions.some((t) => t.id === 't0'));
+});

@@ -70,3 +70,13 @@ Categories are chosen in this order:
 ## Super figures
 
 `SUPER_FACTS` in `logic.js` holds the Australian figures, each with its source and the date it was checked. Update it each July (new caps) and after RBA or CPI changes. Each projection rate can also be set by hand in the app.
+
+## Performance
+
+Tested with 5,000 and 15,000 transactions (0.27.0). Things that keep it quick:
+
+- **Transactions page:** 100 rows are drawn at a time (**Show more** / **Show all** add the rest). Each row's category is a button that looks like a dropdown; the real `<select>` is made only when it's used (`txCatSelect` → `txCatDropdown`). Search waits `SEARCH_DELAY_MS` after the last key, and lower-cased descriptions are kept (`lower`).
+- **Cached results:** `rev` goes up on every change (`sortTx`, `persist`), and results that scan all transactions are kept until it changes: broad rules (`broadCache`) and regular payments (`recurringNow`, also keyed by day).
+- **Text work in `logic.js`:** cleaned-up descriptions (`normWords`), rule pattern forms (`patForms`) and shop names (`merchantKey`) are remembered per string (each cache clears itself past 20,000 entries). `broadRules` works out each transaction's deciding rule once.
+- **Dates:** `fmtDate` reuses two `Intl.DateTimeFormat`s and remembers results.
+- Storage: up to `MAX_TRANSACTIONS` (50,000) are kept, newest first. The browser's own copy is cleared if it can't be saved (`saveLocalCopy`), so a stale copy is never taken for newer data.

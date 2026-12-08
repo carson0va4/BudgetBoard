@@ -14,7 +14,8 @@
   const PHOTO_QUALITY = 0.82;                     // JPEG quality for the stored photo
   const DATA_FILE_NAME = 'budget-board-data.json'; // suggested name for your data file
   const DATA_FILE_MAX_BYTES = 20 * 1024 * 1024;    // refuse to open data files bigger than this
-  const TABLE_ROWS = 400;               // transactions shown at once
+  const TABLE_ROWS = 100;               // transactions drawn at once on the Transactions page (Show more adds this many)
+  const SEARCH_DELAY_MS = 150;          // wait this long after the last key before searching
   const CURRENCIES = { AUD: 'en-AU', NZD: 'en-NZ', USD: 'en-US', CAD: 'en-CA', GBP: 'en-GB', EUR: 'en-IE' };
   const LS = { state: 'budgetboard.state', savedAt: 'budgetboard.savedAt', theme: 'budgetboard.theme', accentMode: 'budgetboard.accentMode', accentCustom: 'budgetboard.accentCustom' };
   // Saving straight to a file needs the File System Access API (Edge and Chrome; not Firefox).
@@ -39,6 +40,13 @@
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
+  // The browser keeps a copy of the data too. If it can't (it's full), the old copy and its time are removed, so a
+  // stale copy is never mistaken for newer data when the app starts.
+  function saveLocalCopy(at) {
+    if (lsSet(LS.state, serialise())) { lsSet(LS.savedAt, at || new Date().toISOString()); return true; }
+    try { localStorage.removeItem(LS.state); localStorage.removeItem(LS.savedAt); } catch (e) { /* storage unavailable */ }
+    return false;
+  }
 
   // ---- DOM helper: user text always goes in as text nodes ----
   function el(tag, attrs, ...kids) {
@@ -66,7 +74,9 @@
     try { return L.normaliseState(JSON.parse(raw)); } catch (e) { return null; }
   }
   const serialise = () => JSON.stringify(state);
-  function sortTx() { state.transactions.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)); }
+  // Every change to the data (commit, undo, load) goes through sortTx, so `rev` tells cached results when to refresh.
+  let rev = 0;
+  function sortTx() { rev++; state.transactions.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)); }
   const fileName = () => (fileHandle && fileHandle.name) || DATA_FILE_NAME;
 
   // ---- Tiny IndexedDB key/value store: remembers which data file you picked ----
@@ -96,7 +106,7 @@
     next.isExample = false;
     const local = loadLocal(); const localAt = lsGet(LS.savedAt); const fileAt = typeof parsed.savedAt === 'string' ? parsed.savedAt : '';
     if (preferNewer && local && !local.isExample && localAt && fileAt && localAt > fileAt) { state = local; sortTx(); hostSave(); return true; }
-    state = next; sortTx(); lsSet(LS.state, serialise()); lsSet(LS.savedAt, fileAt || new Date().toISOString());
+    state = next; sortTx(); saveLocalCopy(fileAt);
     return true;
   }
   function onHostMessage(m) {
@@ -118,7 +128,7 @@
         if (!isStr(m.path, 1024) || !(m.data === null || isStr(m.data, 30000000))) return;
         desktop.path = m.path; fileError = null;
         if (m.data) { if (adoptFileData(m.data, false)) toast('Opened ' + fileBase()); }
-        else { state.isExample = false; lsSet(LS.state, serialise()); hostSave(); toast('Now saving to ' + desktop.path); }
+        else { state.isExample = false; saveLocalCopy(); hostSave(); toast('Now saving to ' + desktop.path); }
         render(); break;
       }
       case 'windowsAccent': if (validHex(m.hex)) { desktop.windowsAccent = m.hex; if (lsGet(LS.accentMode) === 'windows') { applyAccent(); render(); } } break;
@@ -144,8 +154,9 @@
 
   // ---- Save: browser copy right away, data file shortly after ----
   function persist() {
+    rev++; // anything saved may have changed what cached results depend on
     if (state.isExample) { setChip(); return; }
-    lsSet(LS.state, serialise()); lsSet(LS.savedAt, new Date().toISOString());
+    saveLocalCopy();
     if (HOST) { desktop.dirty = true; clearTimeout(saveTimer); if (desktop.ready) { saveTimer = setTimeout(hostSave, SAVE_DELAY_MS); setChip('saving'); } return; }
     if (fileStatus === 'connected') { clearTimeout(saveTimer); saveTimer = setTimeout(writeFile, SAVE_DELAY_MS); setChip('saving'); }
     else setChip();
@@ -175,14 +186,14 @@
     const localAt = lsGet(LS.savedAt); const fileAt = typeof parsed.savedAt === 'string' ? parsed.savedAt : '';
     // Keep whichever copy is newer: edits made while the file was disconnected aren't lost.
     if (localAt && fileAt && localAt > fileAt && loadLocal() && !loadLocal().isExample) { state = loadLocal(); sortTx(); return 'local-newer'; }
-    state = next; sortTx(); lsSet(LS.state, serialise()); lsSet(LS.savedAt, fileAt || new Date().toISOString());
+    state = next; sortTx(); saveLocalCopy(fileAt);
     return 'loaded';
   }
   async function useHandle(h, how) {
     fileHandle = h; await idbSet('fileHandle', h);
     try {
       const r = await readFile(); fileStatus = 'connected'; fileError = null;
-      if (r !== 'loaded') { lsSet(LS.state, serialise()); lsSet(LS.savedAt, new Date().toISOString()); await writeFile(); }
+      if (r !== 'loaded') { saveLocalCopy(); await writeFile(); }
       render(); toast(how === 'new' ? 'Now saving to ' + fileName() : r === 'local-newer' ? 'Connected. This browser had newer changes, so they were written to ' + fileName() : 'Opened ' + fileName());
     } catch (e) { fileStatus = 'error'; fileError = e.message || 'Couldn’t open that file.'; render(); }
   }
@@ -231,7 +242,7 @@
   function commit(mutate, message, opts) {
     const before = serialise();
     mutate(state); L.syncSwitchItems(state); sortTx(); persist(); render();
-    lastUndo = () => { state = L.normaliseState(JSON.parse(before)); persist(); render(); toast('Undone'); lastUndo = null; };
+    lastUndo = () => { state = L.normaliseState(JSON.parse(before)); sortTx(); persist(); render(); toast('Undone'); lastUndo = null; };
     if (message) toast(message, opts && opts.noUndo ? null : lastUndo);
   }
   function undoLast() { if (lastUndo) lastUndo(); }
@@ -257,7 +268,14 @@
   }
   const money = (n, kind) => fmt(kind || 'cents').format(n || 0);
   const signed = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + money(Math.abs(n));
-  function fmtDate(s, withYear) { const d = L.parseDate(s); if (!d) return '—'; return d.toLocaleDateString('en-AU', withYear ? { day: 'numeric', month: 'short', year: 'numeric' } : { weekday: 'short', day: 'numeric', month: 'short' }); }
+  // Formatting dates is slow when a new formatter is made each time, so the two formatters and the results are kept.
+  const DATE_FMT = [new Intl.DateTimeFormat('en-AU', { weekday: 'short', day: 'numeric', month: 'short' }), new Intl.DateTimeFormat('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })];
+  const dateText = new Map();
+  function fmtDate(s, withYear) {
+    const k = (withYear ? 'y' : 'n') + s; let out = dateText.get(k);
+    if (out === undefined) { const d = L.parseDate(s); out = d ? DATE_FMT[withYear ? 1 : 0].format(d) : '—'; if (dateText.size > 5000) dateText.clear(); dateText.set(k, out); }
+    return out;
+  }
   function relDays(s) {
     const n = L.daysBetween(today(), s);
     if (n === 0) return 'Due today'; if (n === 1) return 'Due tomorrow'; if (n > 1) return 'Due in ' + n + ' days';
@@ -410,7 +428,16 @@
     return state.transactions.filter((x) => x.id !== t.id && !x.loan && (x.categoryId || null) === (t.categoryId || null) && (L.merchantKey(x.description) === k || (wide && L.rulePatternFor(x.description) === w)));
   }
   // Category picker in the Transactions table: changes this transaction and the same shop's others that were in the same category.
+  // In long lists each row shows its category as a button that looks like a dropdown. The real dropdown is only
+  // made when you use it: building one with every category for hundreds of rows made the page slow to draw.
   function txCatSelect(t) {
+    const label = t.categoryId && cat(t.categoryId) ? catFull(t.categoryId) : 'Uncategorised';
+    const b = el('button', { type: 'button', class: 'tx-cat-btn', 'aria-haspopup': 'listbox', 'aria-label': 'Category for ' + t.description + ': ' + label + '. Change it', text: label,
+      onclick: (e) => { e.stopPropagation(); const sel = txCatDropdown(t); b.replaceWith(sel); sel.focus(); try { if (sel.showPicker) sel.showPicker(); } catch (err) { /* opening needs a click; focus is enough */ } },
+      onkeydown: (e) => e.stopPropagation() });
+    return el('div', { class: 'cat-pick' }, catDot(t.categoryId), b);
+  }
+  function txCatDropdown(t) {
     const s = el('select', { class: 'tx-cat', 'aria-label': 'Category for ' + t.description, onclick: (e) => e.stopPropagation(), onkeydown: (e) => e.stopPropagation(),
       onchange: (e) => {
         if (e.target.value === NEW_CAT) { e.target.value = t.categoryId || ''; categoryForm(null, { kind: t.amount > 0 ? 'income' : 'spend', onCreated: move }); return; }
@@ -423,7 +450,7 @@
       toast(msg, lastUndo, ruleOffer(t.description, to));
     }
     s.value = t.categoryId || '';
-    return el('div', { class: 'cat-pick' }, catDot(t.categoryId), s);
+    return s;
   }
   // After a quick category change, offer to turn it into a rule, so future imports sort that shop the same way
   // and it shows up in Category rules. Nothing is offered if a rule already sends this shop there.
@@ -999,10 +1026,15 @@
       !layout.some((x) => x.id.startsWith('chart:')) ? el('div', { class: 'card' }, el('div', { class: 'empty' }, el('p', { text: 'No charts yet.' }), btn('Add a chart', () => chartForm(), 'primary'))) : null);
   }
 
+  // Lower-cased descriptions are kept between searches (keyed by the description text itself).
+  const lowerDesc = new Map();
+  const lower = (d) => { let v = lowerDesc.get(d); if (v === undefined) { if (lowerDesc.size > 20000) lowerDesc.clear(); v = d.toLowerCase(); lowerDesc.set(d, v); } return v; };
   function filteredTx() {
-    const q = ui.txSearch.toLowerCase();
+    const q = ui.txSearch.trim().toLowerCase();
     const g = ui.txRange; const tIds = g ? L.transferIds(state) : null;
-    return state.transactions.filter((t) => (!g || inTxRange(t, g, tIds)) && (ui.txMonth === 'all' || L.monthKey(t.date) === ui.txMonth) && (ui.txCat === 'all' || (ui.txCat === 'none' ? !t.categoryId : t.categoryId === ui.txCat || L.topCatId(state, t.categoryId) === ui.txCat)) && (!q || t.description.toLowerCase().includes(q)));
+    const month = ui.txMonth === 'all' ? null : ui.txMonth;
+    const fam = ui.txCat === 'all' || ui.txCat === 'none' ? null : new Set(L.familyIds(state, [ui.txCat]));
+    return state.transactions.filter((t) => (!month || t.date.startsWith(month)) && (!fam ? (ui.txCat !== 'none' || !t.categoryId) : fam.has(t.categoryId)) && (!q || lower(t.description).includes(q)) && (!g || inTxRange(t, g, tIds)));
   }
   function pageTransactions() {
     const months = [...new Set(state.transactions.map((t) => L.monthKey(t.date)))].sort().reverse();
@@ -1013,18 +1045,31 @@
     const catSel = el('select', { id: 'txCat', 'aria-label': 'Category', onchange: (e) => { ui.txCat = e.target.value; updateTable(); } },
       el('option', { value: 'all', text: 'All categories' }), catOrdered(state.categories).map((c) => el('option', { value: c.id, text: c.parentId ? catFull(c.id) : c.name + (state.categories.some((k) => k.parentId === c.id) ? ' (incl. subcategories)' : '') })), el('option', { value: 'none', text: 'Uncategorised' }));
     catSel.value = ui.txCat;
-    const search = el('input', { id: 'txSearch', type: 'search', placeholder: 'Search descriptions', value: ui.txSearch, 'aria-label': 'Search descriptions', oninput: (e) => { ui.txSearch = e.target.value; updateTable(); } });
-    const sumLine = el('p', { class: 'muted small' }); const host = el('div', { class: 'table-wrap' });
+    let searchTimer = null;
+    const search = el('input', { id: 'txSearch', type: 'search', placeholder: 'Search descriptions', value: ui.txSearch, 'aria-label': 'Search descriptions',
+      oninput: (e) => { ui.txSearch = e.target.value; clearTimeout(searchTimer); searchTimer = setTimeout(updateTable, e.target.value ? SEARCH_DELAY_MS : 0); } });
+    const sumLine = el('p', { class: 'muted small', 'aria-live': 'polite' }); const host = el('div', { class: 'table-wrap' });
+    let shown = TABLE_ROWS;
+    const txRow = (t) => el('tr', { class: 'click', tabindex: '0', onclick: () => txForm(t), onkeydown: (e) => { if (e.key === 'Enter') txForm(t); } },
+      el('td', { class: 'num', text: fmtDate(t.date, true) }), el('td', null, t.description, t.billId ? el('span', { class: 'pill auto', style: 'margin-left:8px', text: 'Bill' }) : null, t.loan ? el('span', { class: 'pill auto', style: 'margin-left:8px', text: money(t.loan.principal, 'whole') + ' principal' }) : null),
+      el('td', null, t.loan ? catLabel(t.categoryId) : txCatSelect(t)), el('td', { class: 'amt ' + (t.amount >= 0 ? 'pos' : ''), text: signed(t.amount) }));
     function updateTable() {
+      shown = TABLE_ROWS;
       const rows = filteredTx(); const tIds = L.transferIds(state); let tin = 0, tout = 0, nT = 0; for (const t of rows) { if (tIds.has(t.categoryId)) { nT++; continue; } if (t.amount >= 0) tin += t.amount; else tout -= t.amount; }
       sumLine.textContent = rows.length + (rows.length === 1 ? ' transaction' : ' transactions') + ' · in ' + money(tin) + ' · out ' + money(tout) + ' · net ' + signed(L.round2(tin - tout)) + (nT ? ' · ' + nT + (nT === 1 ? ' transfer' : ' transfers') + ' between your accounts not counted' : '');
       if (!rows.length) { host.replaceChildren(el('div', { class: 'empty' }, el('p', { text: state.transactions.length ? 'No transactions match these filters.' : 'No transactions yet.' }))); return; }
+      const tbody = el('tbody', null, rows.slice(0, shown).map(txRow));
+      const more = el('div', { class: 'tx-more' });
+      const drawMore = () => {
+        if (rows.length <= shown) { more.replaceChildren(); return; }
+        const next = Math.min(TABLE_ROWS, rows.length - shown);
+        more.replaceChildren(el('span', { class: 'muted small', text: 'Showing ' + shown + ' of ' + rows.length + '.' }),
+          btn('Show ' + next + ' more', () => { tbody.append(...rows.slice(shown, shown + next).map(txRow)); shown += next; drawMore(); }, 'small'),
+          rows.length - shown > next ? btn('Show all', () => { tbody.append(...rows.slice(shown).map(txRow)); shown = rows.length; drawMore(); }, 'small ghost') : null);
+      };
       host.replaceChildren(el('table', null,
-        el('thead', null, el('tr', null, el('th', { text: 'Date' }), el('th', { text: 'Description' }), el('th', { text: 'Category' }), el('th', { class: 'amt', text: 'Amount' }))),
-        el('tbody', null, rows.slice(0, TABLE_ROWS).map((t) => el('tr', { class: 'click', tabindex: '0', onclick: () => txForm(t), onkeydown: (e) => { if (e.key === 'Enter') txForm(t); } },
-          el('td', { class: 'num', text: fmtDate(t.date, true) }), el('td', null, t.description, t.billId ? el('span', { class: 'pill auto', style: 'margin-left:8px', text: 'Bill' }) : null, t.loan ? el('span', { class: 'pill auto', style: 'margin-left:8px', text: money(t.loan.principal, 'whole') + ' principal' }) : null),
-          el('td', null, t.loan ? catLabel(t.categoryId) : txCatSelect(t)), el('td', { class: 'amt ' + (t.amount >= 0 ? 'pos' : ''), text: signed(t.amount) }))))));
-      if (rows.length > TABLE_ROWS) host.append(el('p', { class: 'muted small', style: 'padding:10px', text: 'Showing the latest ' + TABLE_ROWS + '. Narrow the filters to see older ones.' }));
+        el('thead', null, el('tr', null, el('th', { text: 'Date' }), el('th', { text: 'Description' }), el('th', { text: 'Category' }), el('th', { class: 'amt', text: 'Amount' }))), tbody), more);
+      drawMore();
     }
     updateTable();
     return el('div', { class: 'stack' }, el('section', { class: 'card' },
@@ -1189,7 +1234,7 @@
 
   // ---- Regular payments that aren't bills yet ----
   function recurringCard() {
-    const found = L.findRecurring(state, today());
+    const found = recurringNow();
     if (!found.length) return null;
     return card('Looks like regular payments', 'These repeat on a schedule but aren’t bills yet. Add them so they show up in Upcoming bills and the monthly plan.', null,
       el('div', { class: 'rows' }, found.slice(0, 12).map((r) => el('div', { class: 'row' },
@@ -1736,7 +1781,7 @@
     const rows = imp.prep; let res = null;
     commit((s) => { res = L.applyImport(s, rows, { rules: newRules, layout, today: today(), newId: (p) => p + uid() }); if (s.isExample) s.isExample = false; }, null);
     const parts = [res.billsPaid ? res.billsPaid + (res.billsPaid === 1 ? ' bill' : ' bills') + ' marked paid' : '', res.loanPaid ? res.loanPaid + ' loan repayment' + (res.loanPaid === 1 ? '' : 's') : '', res.transfers ? res.transfers + ' transfer' + (res.transfers === 1 ? '' : 's') : '', res.rules ? res.rules + (res.rules === 1 ? ' rule' : ' rules') + ' saved' : ''].filter(Boolean);
-    const regular = L.findRecurring(state, today()).length;
+    const regular = recurringNow().length;
     imp = null; ui.txMonth = 'all'; ui.txCat = 'all'; ui.txSearch = ''; ui.txRange = null; goto('transactions');
     toast('Imported ' + res.added + (res.added === 1 ? ' transaction' : ' transactions') + (parts.length ? ' · ' + parts.join(' · ') : '') + (regular ? ' · ' + regular + ' regular payment' + (regular === 1 ? '' : 's') + ' found on the Bills page' : ''), () => { undoLast(); });
   }
@@ -1782,7 +1827,10 @@
     return out;
   }
   // Rules that also catch shops you've put in other categories (worked out once per redraw of the card).
-  let broadCache = [];
+  let broadCache = [], broadRev = -1;
+  // Regular payments found in the transactions, kept until the data changes or the day does.
+  let recurCache = null, recurKey = '';
+  const recurringNow = () => { const k = rev + '|' + today(); if (recurKey !== k) { recurCache = L.findRecurring(state, today()); recurKey = k; } return recurCache; };
   function broadReview() {
     const dlg = $('dlg');
     const shopList = (list, withCat) => el('ul', { class: 'broad-shops' }, list.slice(0, 4).map((g) => el('li', null, el('span', { class: 'broad-shop', text: g.example }), g.count > 1 ? el('span', { class: 'muted', text: ' ×' + g.count }) : null, withCat ? el('span', { class: 'broad-cat' }, ' → ', catLabel(g.categoryId)) : null)),
@@ -1889,7 +1937,7 @@
     const rules = state.rules || [];
     const uncategorised = state.transactions.filter((t) => !t.categoryId).length;
     const groups = ruleGroups(rules).length;
-    broadCache = rules.length ? L.broadRules(state) : [];
+    if (broadRev !== rev) { broadCache = rules.length ? L.broadRules(state) : []; broadRev = rev; }
     const box = el('div', { class: 'rule-list' }, rules.length ? rulesList() : null);
     const warn = broadCache.length ? el('div', { class: 'rule-warn', role: 'note' }, el('span', { class: 'rule-warn-mark', 'aria-hidden': 'true', text: '!' }),
       el('span', { text: (broadCache.length === 1 ? '1 rule also catches' : broadCache.length + ' rules also catch') + ' shops you’ve put in other categories.' }), btn('Review', broadReview, 'small')) : null;

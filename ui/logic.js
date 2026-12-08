@@ -5,7 +5,7 @@ const BudgetLogic = (() => {
   const SOON_DAYS = 14;              // "due soon" window for the summary tile
   const BUDGET_WARN = 0.9;           // spend/limit ratio that shows "Close to limit"
   const LOAN_MAX_YEARS = 40;         // forecast stops here if a loan never pays off
-  const MAX_TRANSACTIONS = 5000;     // import/storage ceiling
+  const MAX_TRANSACTIONS = 50000;    // storage ceiling (about 7 MB of data); the newest are kept if it's ever reached
   const SLOTS = 8;                   // categorical colour slots (9th+ folds into "Other")
   const PHOTO_MAX_CHARS = 3000000;   // largest house photo kept in the data (about 2 MB of image)
 
@@ -602,8 +602,15 @@ const BudgetLogic = (() => {
   }
   // A short, stable name for a merchant: "WOOLWORTHS 1234 SYDNEY NSW Card xx1234" → "woolworths sydney".
   const NOISE = /\b(visa|mastercard|eftpos|debit|credit|card|purchase|pos|direct|dd|tfr|transfer|payment|osko|bpay|value|date|pty|ltd|aus|au|australia|nsw|vic|qld|wa|sa|tas|act|nt|ref|receipt|online|internet|banking|from|to|xx)\b/g;
+  // The shop part of a description, remembered per description (it's asked for many times over the same rows).
+  const merchantCache = new Map();
   function merchantKey(desc) {
-    return String(desc || '').toLowerCase()
+    const k = String(desc || ''); let v = merchantCache.get(k);
+    if (v === undefined) { if (merchantCache.size > 20000) merchantCache.clear(); v = merchantKeyOf(k); merchantCache.set(k, v); }
+    return v;
+  }
+  function merchantKeyOf(desc) {
+    return desc.toLowerCase()
       .replace(/\b\d{1,2}[/.-]\d{1,2}([/.-]\d{2,4})?\b/g, ' ').replace(/x{2,}\d+/g, ' ').replace(/#\S*/g, ' ').replace(/\*/g, ' ')
       .replace(/[^a-z& ]+/g, ' ').replace(NOISE, ' ').replace(/\s+/g, ' ').trim().split(' ').filter((w) => w.length > 1).slice(0, 3).join(' ');
   }
@@ -615,7 +622,21 @@ const BudgetLogic = (() => {
     const broad = ['uber', 'apple', 'google', 'amazon', 'paypal', 'square', 'the', 'microsoft', 'ebay'];
     return (w[0].length >= 4 && !broad.includes(w[0])) || w.length === 1 ? w[0] : w.slice(0, 2).join(' ');
   }
-  const wordHas = (text, pat) => { if (!pat) return false; const t = ' ' + String(text).toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ') + ' '; return t.includes(' ' + pat.toLowerCase().trim() + ' ') || (pat.length >= 5 && t.includes(' ' + pat.toLowerCase().trim())); };
+  // Descriptions are matched as " word word " text. The cleaned-up form of each description is remembered, because
+  // rules are checked against the same descriptions over and over (imports, the rules card, broad-rule checks).
+  const normCache = new Map();
+  function normWords(text) {
+    const k = String(text); let t = normCache.get(k);
+    if (t === undefined) { if (normCache.size > 20000) normCache.clear(); t = ' ' + k.toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ') + ' '; normCache.set(k, t); }
+    return t;
+  }
+  const patCache = new Map();
+  function patForms(pat) {
+    let f = patCache.get(pat);
+    if (!f) { if (patCache.size > 2000) patCache.clear(); const p = pat.toLowerCase().trim(); f = { whole: ' ' + p + ' ', start: pat.length >= 5 ? ' ' + p : null }; patCache.set(pat, f); }
+    return f;
+  }
+  const wordHas = (text, pat) => { if (!pat) return false; const t = normWords(text), f = patForms(pat); return t.includes(f.whole) || (f.start !== null && t.includes(f.start)); };
   // Common Australian merchants → the app's default categories. Only used when that category still exists.
   const MERCHANT_WORDS = [
     ['loan', ['home loan', 'mortgage', 'loan repayment']],
@@ -662,10 +683,17 @@ const BudgetLogic = (() => {
   // category those transactions are in. A rule you chose to keep (`keep` equals its pattern) isn't listed.
   function broadRules(state) {
     const cats = new Set(state.categories.map((c) => c.id)); const out = [];
+    // Which rule decides each transaction, worked out once (a rule only decides rows it matches).
+    const decided = new Map();
+    if ((state.rules || []).length) for (const t of state.transactions) {
+      if (t.loan || !t.categoryId || !cats.has(t.categoryId)) continue;
+      const r = ruleFor(state, t.description); if (!r) continue;
+      let a = decided.get(r.id); if (!a) decided.set(r.id, (a = [])); a.push(t);
+    }
     const shops = (rows) => { const m = new Map(); for (const t of rows) { const k = merchantKey(t.description) || String(t.description).toLowerCase(); const g = m.get(k) || { key: k, example: t.description, categoryId: t.categoryId, count: 0 }; g.count++; m.set(k, g); } return [...m.values()].sort((a, b) => b.count - a.count || a.key.localeCompare(b.key)); };
     for (const r of state.rules || []) {
       if (!cats.has(r.categoryId) || r.keep === r.pattern) continue;
-      const rows = state.transactions.filter((t) => !t.loan && t.categoryId && cats.has(t.categoryId) && wordHas(t.description, r.pattern) && (ruleFor(state, t.description) || {}).id === r.id);
+      const rows = decided.get(r.id) || [];
       const on = rows.filter((t) => t.categoryId === r.categoryId), off = rows.filter((t) => t.categoryId !== r.categoryId);
       if (!off.length) continue;
       let pattern = null;
@@ -1184,7 +1212,7 @@ const BudgetLogic = (() => {
     const loan = { enabled: !!l.enabled, name: str(l.name, 60) || 'Home loan', balance: num(l.balance, 0), originalBalance: num(l.originalBalance, 0), rate: num(l.rate, 0, 30),
       frequency: LOAN_FREQS.includes(l.frequency) ? l.frequency : 'monthly', repayment: num(l.repayment, 0), offset: num(l.offset, 0), extra: num(l.extra, 0),
       nextDue: parseDate(l.nextDue) ? l.nextDue : null, categoryId: catIds.has(l.categoryId) ? l.categoryId : null, photo: validPhoto(l.photo) ? l.photo : null };
-    const transactions = (Array.isArray(o.transactions) ? o.transactions : []).filter((t) => t && idOk(t.id) && parseDate(t.date)).slice(0, MAX_TRANSACTIONS).map((t) => {
+    const transactions = (Array.isArray(o.transactions) ? o.transactions : []).filter((t) => t && idOk(t.id) && parseDate(t.date)).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).slice(0, MAX_TRANSACTIONS).map((t) => {
       const r = { id: t.id, date: t.date, description: str(t.description, 80), amount: round2(num(t.amount)), categoryId: catIds.has(t.categoryId) ? t.categoryId : null };
       if (t.billId && idOk(t.billId)) r.billId = t.billId;
       if (t.acct && idOk(t.acct)) r.acct = t.acct;
@@ -1311,8 +1339,6 @@ const BudgetLogic = (() => {
     return rows.map((r, i) => r.map((v, j) => (i > 0 && j === 3 ? v : q(v))).join(',')).join('\n');
   }
 
-  return { syncSwitchItems, broadRules, stepBack, removeRepayment, LAYOUT_WIDTHS, normaliseLayouts, monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, topCatId, childCats, familyIds, rollUp, budgetTotal, switchPeople, switchTaskState, SWITCH_TASKS, buildSwitchItems, startSwitch, rescanSwitch, switchNewAcct, switchProgress, payHint, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, MAX_TRANSACTIONS, SLOTS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, periodFrom,
-    round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, cashflow, budgetStatus, summary,
-    nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, cleanMap, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, monthBoundsKey, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, IMPORT_MAX_ROWS, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, superRates, superAge, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, defaultCategories, toCSV };
+  return { syncSwitchItems, broadRules, stepBack, removeRepayment, LAYOUT_WIDTHS, normaliseLayouts, monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, familyIds, rollUp, budgetTotal, switchPeople, startSwitch, rescanSwitch, switchProgress, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, budgetStatus, summary, nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, toCSV };
 })();
 if (typeof module !== 'undefined') module.exports = BudgetLogic;
