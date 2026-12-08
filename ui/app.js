@@ -16,6 +16,7 @@
   const DATA_FILE_MAX_BYTES = 20 * 1024 * 1024;    // refuse to open data files bigger than this
   const TABLE_ROWS = 100;               // transactions drawn at once on the Transactions page (Show more adds this many)
   const SEARCH_DELAY_MS = 150;          // wait this long after the last key before searching
+  const SHOPS_SHOWN = 8;                // shops listed in the Top shops widget before Show all
   const CURRENCIES = { AUD: 'en-AU', NZD: 'en-NZ', USD: 'en-US', CAD: 'en-CA', GBP: 'en-GB', EUR: 'en-IE' };
   const LS = { state: 'budgetboard.state', savedAt: 'budgetboard.savedAt', theme: 'budgetboard.theme', accentMode: 'budgetboard.accentMode', accentCustom: 'budgetboard.accentCustom' };
   // Saving straight to a file needs the File System Access API (Edge and Chrome; not Firefox).
@@ -64,7 +65,7 @@
 
   // ---- State ----
   let state = null;
-  const ui = { layoutEdit: false, layoutFocus: null, calMonth: 0, switchFold: {}, billMethod: '', txMonth: 'all', txCat: 'all', txSearch: '', txRange: null, superReal: true, summaryMonth: null, ruleOpen: {}, ruleQuery: '' };
+  const ui = { layoutEdit: false, layoutFocus: null, calMonth: 0, switchFold: {}, billMethod: '', txMonth: 'all', txCat: 'all', txSearch: '', txRange: null, superReal: true, summaryMonth: null, ruleOpen: {}, ruleQuery: '', shopsAll: false };
   let fileHandle = null;                 // FileSystemFileHandle of your data file
   let fileStatus = 'none';               // none | connected | needs-permission | error
   let fileError = null, saving = false, saveQueued = false, saveTimer = null;
@@ -288,6 +289,7 @@
   }
   const cat = (id) => state.categories.find((c) => c.id === id) || null;
   const slotVar = (slot) => (slot === -1 ? 'var(--ink-4)' : slot ? 'var(--s' + slot + ')' : 'var(--s-other)');
+  const catSlotOf = (id) => { const c = cat(id); return c ? c.slot : 0; };
   const catDot = (id) => { const c = cat(id); return el('span', { class: 'dot', style: 'background:' + slotVar(c ? c.slot : 0), 'aria-hidden': 'true' }); };
   // "Groceries › Alcohol" for a subcategory.
   const catFull = (id) => { const c = cat(id); if (!c) return 'Uncategorised'; const p = c.parentId ? cat(c.parentId) : null; return p ? p.name + ' › ' + c.name : c.name; };
@@ -750,11 +752,13 @@
     if (g.dir === 'out' && t.amount >= 0) return false;
     if (g.countable && tIds.has(t.categoryId)) return false;
     if (g.catIds) { const want = noCat(t.categoryId) ? g.catIds.some(noCat) : g.catIds.includes(t.categoryId); if (!want) return false; }
+    if (g.shop && (t.loan || L.shopKey(state, t.description) !== g.shop)) return false;
     return true;
   }
   function rangeLabel(g) {
     const names = g.catIds ? g.catIds.map((id) => (noCat(id) ? 'Uncategorised' : (cat(id) || { name: id }).name)) : [];
-    return [g.dir === 'in' ? 'Money in' : g.dir === 'out' ? (names.length ? '' : 'Money out') : '', names.length > 3 ? names.length + ' categories' : names.join(', '), L.shortRange(g.from, g.to)].filter(Boolean).join(' · ');
+    const shop = g.shop ? (shopsFor(g.from, g.to).find((x) => x.key === g.shop) || { name: g.shop }).name : '';
+    return [shop || (g.dir === 'in' ? 'Money in' : g.dir === 'out' ? (names.length ? '' : 'Money out') : ''), names.length > 3 ? names.length + ' categories' : names.join(', '), L.shortRange(g.from, g.to)].filter(Boolean).join(' · ');
   }
   function drillFrom(data, si, i) {
     if (!data.drill) return null;
@@ -902,6 +906,24 @@
     const scaled = per !== 'month' && state.categories.some((c) => c.kind === 'spend' && c.limit > 0) ? ' · monthly budgets scaled to a ' + L.OVERVIEW_PERIODS[per].noun : '';
     return card('Spending this ' + L.OVERVIEW_PERIODS[per].noun, left + (left === 1 ? ' day' : ' days') + ' to go' + scaled + ' · tap a category to see its transactions', btn('Budgets', () => goto('spending'), 'small ghost'), budgetRows(false, per));
   }
+  // Top shops for the Overview's period (week, fortnight, month or year). Click a shop to see its transactions.
+  let shopCache = null, shopCacheKey = '';
+  function shopsFor(from, to) { const k = rev + '|' + from + '|' + to; if (shopCacheKey !== k) { shopCache = L.shopTotals(state, from, to); shopCacheKey = k; } return shopCache; }
+  function widgetShops() {
+    const per = state.settings.overviewPeriod || 'month'; const noun = L.OVERVIEW_PERIODS[per].noun; const b = L.periodBounds(today(), per);
+    const all = shopsFor(b.from, b.to); const list = ui.shopsAll ? all : all.slice(0, SHOPS_SHOWN);
+    const max = all.length ? all[0].total : 0;
+    const body = all.length ? el('div', { class: 'rows shop-rows' }, list.map((x) => el('div', { class: 'shop-row', role: 'button', tabindex: '0', title: 'See ' + x.name + ' transactions this ' + noun,
+        onclick: () => showRange({ from: b.from, to: b.to, dir: 'out', countable: true, shop: x.key, label: x.name + ' · ' + L.shortRange(b.from, b.to) }),
+        onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } },
+      el('span', { class: 'name' }, catDot(x.categoryId), el('span', { class: 'shop-name', text: x.name })),
+      el('span', { class: 'amt small' }, el('b', { text: money(x.total, 'whole') }), el('span', { class: 'muted', text: ' · ' + x.count + (x.count === 1 ? ' purchase' : ' purchases') })),
+      el('div', { class: 'shop-bar', 'aria-hidden': 'true' }, el('i', { style: 'width:' + (max ? Math.max(2, (x.total / max) * 100) : 0).toFixed(1) + '%;background:' + slotVar(catSlotOf(x.categoryId)) })))))
+      : el('div', { class: 'empty' }, el('p', { text: 'No spending this ' + noun + ' yet.' }));
+    const foot = all.length > SHOPS_SHOWN ? el('div', { class: 'card-foot' }, el('span', { class: 'muted small', text: all.length + ' shops this ' + noun }),
+      el('button', { class: 'linkbtn', type: 'button', text: ui.shopsAll ? 'Show fewer' : 'Show all ' + all.length, onclick: () => { ui.shopsAll = !ui.shopsAll; render(); } })) : null;
+    return card('Top shops this ' + noun, b.label + ' · click a shop to see its transactions. Search Transactions for totals over other periods.', null, body, foot);
+  }
   function txRow(t) {
     return el('div', { class: 'row click', role: 'button', tabindex: '0', onclick: () => txForm(t), onkeydown: (e) => { if (e.key === 'Enter') txForm(t); } },
       catDot(t.categoryId),
@@ -927,6 +949,7 @@
       { id: 'bills', name: 'Upcoming bills', w: 6, build: widgetBills },
       { id: 'loan', name: 'Home loan', w: 6, build: widgetLoan },
       { id: 'spending', name: 'Spending', w: 6, build: widgetSpending },
+      { id: 'shops', name: 'Top shops', w: 6, build: widgetShops },
       { id: 'recent', name: 'Recent transactions', w: 6, build: widgetRecent },
       { id: 'super', name: 'Super', w: 12, build: widgetSuper },
     ];
@@ -937,7 +960,12 @@
   function layoutFor(page, widgets) {
     const saved = (state.settings.layouts && state.settings.layouts[page]) || []; const ids = new Set(widgets.map((w) => w.id));
     const out = saved.filter((x) => ids.has(x.id)).map((x) => Object.assign({}, x));
-    for (const w of widgets) if (!out.some((x) => x.id === w.id)) out.push({ id: w.id, w: w.w, h: 0, hidden: false });
+    // A widget the layout doesn't know yet goes after the one listed before it (a new chart after the last one).
+    widgets.forEach((w, i) => {
+      if (out.some((x) => x.id === w.id)) return;
+      let at = out.length; for (let j = i - 1; j >= 0; j--) { const k = out.findIndex((x) => x.id === widgets[j].id); if (k >= 0) { at = k + 1; break; } }
+      out.splice(at, 0, { id: w.id, w: w.w, h: 0, hidden: false });
+    });
     return out;
   }
   const saveLayout = (page, entries, msg) => commit((st) => { st.settings.layouts = st.settings.layouts || {}; st.settings.layouts[page] = entries.map((x) => ({ id: x.id, w: x.w, h: x.h, hidden: !!x.hidden })); }, msg || null);
@@ -1028,13 +1056,36 @@
 
   // Lower-cased descriptions are kept between searches (keyed by the description text itself).
   const lowerDesc = new Map();
-  const lower = (d) => { let v = lowerDesc.get(d); if (v === undefined) { if (lowerDesc.size > 20000) lowerDesc.clear(); v = d.toLowerCase(); lowerDesc.set(d, v); } return v; };
+  // Search text for a description: as written, plus without punctuation, so "uber eats" finds "UBER *EATS".
+  const squash = (x) => x.toLowerCase().replace(/[^a-z0-9&]+/g, ' ').trim();
+  const lower = (d) => { let v = lowerDesc.get(d); if (v === undefined) { if (lowerDesc.size > 20000) lowerDesc.clear(); v = d.toLowerCase() + '\n' + squash(d); lowerDesc.set(d, v); } return v; };
+  const matches = (d, q, qs) => { const v = lower(d); return v.includes(q) || (qs !== '' && v.includes(qs)); };
+  // The category filter as a test (a main category includes its subcategories).
+  function catFilter() { if (ui.txCat === 'all') return () => true; if (ui.txCat === 'none') return (t) => !t.categoryId; const fam = new Set(L.familyIds(state, [ui.txCat])); return (t) => fam.has(t.categoryId); }
   function filteredTx() {
     const q = ui.txSearch.trim().toLowerCase();
     const g = ui.txRange; const tIds = g ? L.transferIds(state) : null;
-    const month = ui.txMonth === 'all' ? null : ui.txMonth;
-    const fam = ui.txCat === 'all' || ui.txCat === 'none' ? null : new Set(L.familyIds(state, [ui.txCat]));
-    return state.transactions.filter((t) => (!month || t.date.startsWith(month)) && (!fam ? (ui.txCat !== 'none' || !t.categoryId) : fam.has(t.categoryId)) && (!q || lower(t.description).includes(q)) && (!g || inTxRange(t, g, tIds)));
+    const month = ui.txMonth === 'all' ? null : ui.txMonth; const catOk = catFilter(); const qs = squash(q);
+    return state.transactions.filter((t) => (!month || t.date.startsWith(month)) && catOk(t) && (!q || matches(t.description, q, qs)) && (!g || inTxRange(t, g, tIds)));
+  }
+  // While searching: how much the matching transactions came to this week, fortnight, month and year, and a
+  // monthly average. Uses the search and category filter (not the month), and leaves out transfers between your
+  // accounts like the other totals. Clicking a figure shows those transactions.
+  function searchTotals() {
+    const text = ui.txSearch.trim(); const q = text.toLowerCase(); if (!q) return null;
+    const tIds = L.transferIds(state); const catOk = catFilter(); let nT = 0;
+    const qs = squash(q);
+    const rows = state.transactions.filter((t) => { if (!catOk(t) || !matches(t.description, q, qs)) return false; if (tIds.has(t.categoryId)) { nT++; return false; } return true; });
+    if (!rows.length) return nT ? el('div', { class: 'search-totals muted small', text: 'Only transfers between your accounts match, so there’s nothing to add up.' }) : null;
+    const p = L.periodTotals(rows, today()); const dir = rows.some((t) => t.amount < 0) ? 'out' : 'in';
+    const fig = (per) => { const x = p[per]; const noun = L.OVERVIEW_PERIODS[per].noun;
+      return el('button', { type: 'button', class: 'st-fig', title: x.count ? 'Show them (' + x.label + ')' : x.label, disabled: !x.count ? true : null,
+        onclick: () => { ui.txMonth = 'all'; ui.txRange = { from: x.from, to: x.to, dir, countable: true, label: (dir === 'out' ? 'Money out' : 'Money in') + ' · this ' + noun + ' · ' + L.shortRange(x.from, x.to) }; render(); } },
+        el('b', { text: money(x[dir], 'whole') }), el('span', { text: ' this ' + noun })); };
+    return el('div', { class: 'search-totals', role: 'group', 'aria-label': 'Totals for this search' },
+      el('span', { class: 'st-q', text: (dir === 'out' ? 'Spent on “' : 'Received from “') + text + '”' }),
+      ...Object.keys(L.OVERVIEW_PERIODS).map(fig),
+      p.avg ? el('span', { class: 'st-avg', text: 'about ' + money(p.avg[dir], 'whole') + ' a month' + (p.avg.months < 12 ? ' (over ' + p.avg.months + (p.avg.months === 1 ? ' month)' : ' months)') : '') }) : null);
   }
   function pageTransactions() {
     const months = [...new Set(state.transactions.map((t) => L.monthKey(t.date)))].sort().reverse();
@@ -1048,13 +1099,13 @@
     let searchTimer = null;
     const search = el('input', { id: 'txSearch', type: 'search', placeholder: 'Search descriptions', value: ui.txSearch, 'aria-label': 'Search descriptions',
       oninput: (e) => { ui.txSearch = e.target.value; clearTimeout(searchTimer); searchTimer = setTimeout(updateTable, e.target.value ? SEARCH_DELAY_MS : 0); } });
-    const sumLine = el('p', { class: 'muted small', 'aria-live': 'polite' }); const host = el('div', { class: 'table-wrap' });
+    const sumLine = el('p', { class: 'muted small', 'aria-live': 'polite' }); const host = el('div', { class: 'table-wrap' }); const totalsBox = el('div');
     let shown = TABLE_ROWS;
     const txRow = (t) => el('tr', { class: 'click', tabindex: '0', onclick: () => txForm(t), onkeydown: (e) => { if (e.key === 'Enter') txForm(t); } },
       el('td', { class: 'num', text: fmtDate(t.date, true) }), el('td', null, t.description, t.billId ? el('span', { class: 'pill auto', style: 'margin-left:8px', text: 'Bill' }) : null, t.loan ? el('span', { class: 'pill auto', style: 'margin-left:8px', text: money(t.loan.principal, 'whole') + ' principal' }) : null),
       el('td', null, t.loan ? catLabel(t.categoryId) : txCatSelect(t)), el('td', { class: 'amt ' + (t.amount >= 0 ? 'pos' : ''), text: signed(t.amount) }));
     function updateTable() {
-      shown = TABLE_ROWS;
+      shown = TABLE_ROWS; const st = searchTotals(); totalsBox.replaceChildren(...(st ? [st] : []));
       const rows = filteredTx(); const tIds = L.transferIds(state); let tin = 0, tout = 0, nT = 0; for (const t of rows) { if (tIds.has(t.categoryId)) { nT++; continue; } if (t.amount >= 0) tin += t.amount; else tout -= t.amount; }
       sumLine.textContent = rows.length + (rows.length === 1 ? ' transaction' : ' transactions') + ' · in ' + money(tin) + ' · out ' + money(tout) + ' · net ' + signed(L.round2(tin - tout)) + (nT ? ' · ' + nT + (nT === 1 ? ' transfer' : ' transfers') + ' between your accounts not counted' : '');
       if (!rows.length) { host.replaceChildren(el('div', { class: 'empty' }, el('p', { text: state.transactions.length ? 'No transactions match these filters.' : 'No transactions yet.' }))); return; }
@@ -1075,7 +1126,7 @@
     return el('div', { class: 'stack' }, el('section', { class: 'card' },
       el('div', { class: 'filters' }, ui.txRange ? el('span', { class: 'chip-filter' }, el('span', { text: ui.txRange.label || rangeLabel(ui.txRange) }), el('button', { type: 'button', class: 'chip-x', 'aria-label': 'Remove this filter', title: 'Remove this filter', text: '×', onclick: () => { ui.txRange = null; render(); } })) : null,
         monthSel, catSel, search, btn('Clear filters', () => { ui.txMonth = 'all'; ui.txCat = 'all'; ui.txSearch = ''; ui.txRange = null; render(); }, 'ghost small'), btn('Import CSV…', () => goto('import'), 'small primary')),
-      sumLine, host,
+      totalsBox, sumLine, host,
       el('div', { class: 'card-foot' }, el('span', { text: 'Tip: change a category right in the list (other transactions from the same shop follow), or click a row to edit it, delete it or make it a bill.' }), el('span', { class: 'top-actions' }, btn('Copy as CSV', copyCSV, 'small'), btn('Download CSV', () => saveFile('budget-transactions-' + today() + '.csv', L.toCSV(state)), 'small')))), rulesCard(true));
   }
 

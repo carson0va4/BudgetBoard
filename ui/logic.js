@@ -5,6 +5,7 @@ const BudgetLogic = (() => {
   const SOON_DAYS = 14;              // "due soon" window for the summary tile
   const BUDGET_WARN = 0.9;           // spend/limit ratio that shows "Close to limit"
   const LOAN_MAX_YEARS = 40;         // forecast stops here if a loan never pays off
+  const SHOP_CHART_TOP = 10;         // shops named in the Spending by shop chart; the rest are added up
   const MAX_TRANSACTIONS = 50000;    // storage ceiling (about 7 MB of data); the newest are kept if it's ever reached
   const SLOTS = 8;                   // categorical colour slots (9th+ folds into "Other")
   const PHOTO_MAX_CHARS = 3000000;   // largest house photo kept in the data (about 2 MB of image)
@@ -285,6 +286,7 @@ const BudgetLogic = (() => {
     superProjection: { label: 'Super projection to retirement (today’s dollars)', types: ['line'], period: false },
     superHistory: { label: 'Super balance from your statements', types: ['line', 'bar'], period: false },
     monthCompare: { label: 'This month vs last month, by category', types: ['hbar'], period: false },
+    byShop: { label: 'Spending by shop', types: ['hbar', 'doughnut'], period: true },
   };
   function foldOther(rows) { // rows: [{name, value, slot}] sorted desc; slot 0 folds into Other
     const keep = rows.filter((r) => r.slot > 0); const other = rows.filter((r) => r.slot === 0).reduce((s, r) => s + r.value, 0);
@@ -330,6 +332,14 @@ const BudgetLogic = (() => {
       const rows = foldOther(Object.keys(m).map((id) => ({ id, name: catName(id), value: m[id], slot: catSlot(id) })).sort((a, b) => b.value - a.value));
       const otherIds = Object.keys(m).filter((id) => !(catSlot(id) > 0));
       return { drill: (si, i) => ({ from, to, dir: 'out', countable: true, catIds: familyIds(state, rows[i].id ? [rows[i].id] : otherIds) }),
+        labels: rows.map((r) => r.name), perPoint: rows.map((r) => r.slot), series: [{ name: 'Spent', slot: 1, values: rows.map((r) => r.value) }] };
+    }
+    if (spec.source === 'byShop') {
+      const from = periodFrom(today, months), to = monthBounds(today, 0).to;
+      const all = shopTotals(state, from, to); const top = all.slice(0, SHOP_CHART_TOP); const rest = all.slice(SHOP_CHART_TOP);
+      const rows = top.map((x) => ({ key: x.key, name: x.name, value: x.total, slot: catSlot(x.categoryId) }));
+      if (rest.length) rows.push({ key: null, name: rest.length + ' other ' + (rest.length === 1 ? 'shop' : 'shops'), value: round2(rest.reduce((n, x) => n + x.total, 0)), slot: 0 });
+      return { drill: (si, i) => (rows[i].key ? { from, to, dir: 'out', countable: true, shop: rows[i].key } : { from, to, dir: 'out', countable: true }),
         labels: rows.map((r) => r.name), perPoint: rows.map((r) => r.slot), series: [{ name: 'Spent', slot: 1, values: rows.map((r) => r.value) }] };
     }
     if (spec.source === 'categoryTrend') {
@@ -621,6 +631,84 @@ const BudgetLogic = (() => {
     // Names that cover several kinds of spending keep their second word ("uber eats" vs "uber trip").
     const broad = ['uber', 'apple', 'google', 'amazon', 'paypal', 'square', 'the', 'microsoft', 'ebay'];
     return (w[0].length >= 4 && !broad.includes(w[0])) || w.length === 1 ? w[0] : w.slice(0, 2).join(' ');
+  }
+  // ---- Shops ----
+  // Which shop a transaction is from, as a short key: a rule whose pattern starts the shop's name wins ("body fit",
+  // "uber eats"); otherwise the same key a remembered rule would use ("woolworths", "uber trip", "the winston").
+  // Payment services in front of the name ("SQ *", "PAYPAL *") are skipped. A rule that names a place
+  // ("kingston") doesn't count, because it doesn't start the shop's name.
+  const SHOP_BROAD = ['uber', 'apple', 'google', 'amazon', 'microsoft', 'ebay', 'the', 'big', 'st', 'mr', 'dr', 'my', 'go'];
+  const PAY_PREFIX = ['sq', 'square', 'paypal', 'pp', 'sp', 'zlr', 'tst', 'ls', 'ezi', 'smp', 'cba', 'nab'];
+  const SHOP_NOISE = ['com', 'net', 'org', 'www', 'help', 'pending', 'bill', 'au'];
+  function shopWords(desc) {
+    const w = merchantKey(desc).split(' ').filter((x) => x && !SHOP_NOISE.includes(x));
+    while (w.length > 1 && PAY_PREFIX.includes(w[0])) w.shift();
+    return w;
+  }
+  function shopKey(state, desc) {
+    const w = shopWords(desc);
+    const name = w.join(' ');
+    let best = '';
+    for (const r of state.rules || []) { const p = r.pattern; if (p.length > best.length && (name === p || name.startsWith(p + ' '))) best = p; }
+    if (best) return best;
+    // One word names the shop, unless it's a name that covers several (Uber Eats / Uber Trip, The …) or very short.
+    return w.length > 1 && (SHOP_BROAD.includes(w[0]) || w[0].length <= 2) ? w.slice(0, 2).join(' ') : (w[0] || '');
+  }
+  // How to show a shop's key: the casing seen in a description that isn't all capitals ("Kip", "Body Fit"),
+  // otherwise capitalised words, with short names in capitals ("BWS", "KFC").
+  const SMALL_WORDS = ['the', 'and', 'of', 'at', 'on', 'in', 'by', 'for'];
+  function shopName(key, descriptions) {
+    let words = key.split(' ');
+    // Several different descriptions that all share more words than the key name the shop better ("chemist" seen
+    // as "Chemist Warehouse Kingston" and "Chemist Warehouse Hobart" is "Chemist Warehouse").
+    const distinct = [...new Set(descriptions)];
+    if (distinct.length > 1) {
+      const lists = distinct.map(shopWords); let n = 0;
+      while (lists.every((l) => l[n] !== undefined && l[n] === lists[0][n])) n++;
+      if (n > words.length && lists[0].slice(0, words.length).join(' ') === key) words = lists[0].slice(0, n);
+    }
+    for (const d of descriptions) {
+      if (d === d.toUpperCase()) continue;
+      const m = new RegExp('\\b' + words.map((x) => x.replace(/[^a-z0-9&]/g, '')).join('\\W+(?:\\w+\\W+)?') + '\\b', 'i').exec(d);
+      if (m) return m[0].replace(/[^A-Za-z0-9&'’-]+/g, ' ').trim();
+    }
+    // Short names banks write in capitals (BWS, KFC, IGA) stay in capitals; everyday words don't.
+    return words.map((x) => (x.length <= 3 && !SMALL_WORDS.includes(x) && !SHOP_BROAD.includes(x) && /^[a-z]+$/.test(x) ? x.toUpperCase() : x[0].toUpperCase() + x.slice(1))).join(' ');
+  }
+  // Spending by shop between two dates (inclusive): transfers between your accounts, home loan repayments and
+  // income are left out; a refund from a shop takes it off. Biggest first. Each shop has its name, total,
+  // number of purchases and its most common category.
+  function shopTotals(state, from, to) {
+    const cats = new Map(state.categories.map((c) => [c.id, c])); const by = new Map();
+    // Names come from all of a shop's transactions, so a shop is called the same thing whatever the period.
+    const keyOf = new Map(); const names = new Map();
+    const key = (d) => { let k = keyOf.get(d); if (k === undefined) { k = shopKey(state, d); keyOf.set(d, k); const a = names.get(k) || []; if (a.length < 8) a.push(d); names.set(k, a); } return k; };
+    for (const t of countable(state)) {
+      if (t.loan) continue;
+      const c = cats.get(t.categoryId); if (c && (c.kind === 'income' || c.kind === 'loan')) continue;
+      if (t.amount > 0 && !c) continue;
+      const k = key(t.description); if (!k || t.date < from || t.date > to) continue;
+      let g = by.get(k); if (!g) by.set(k, (g = { key: k, total: 0, count: 0, cats: {} }));
+      g.total -= t.amount; if (t.amount < 0) g.count++;
+      if (t.categoryId) g.cats[t.categoryId] = (g.cats[t.categoryId] || 0) + 1;
+    }
+    return [...by.values()].filter((g) => g.total > 0.004).map((g) => ({ key: g.key, name: shopName(g.key, names.get(g.key) || []), total: round2(g.total), count: g.count,
+      categoryId: Object.keys(g.cats).sort((a, b) => g.cats[b] - g.cats[a])[0] || null })).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+  }
+  // Totals for a set of transactions (say, a search) over this week, fortnight, month and year, plus a monthly
+  // average over the last 12 months (or since the first one, if that's sooner). Money out is net of refunds.
+  function periodTotals(rows, today) {
+    const out = {};
+    for (const per of Object.keys(OVERVIEW_PERIODS)) {
+      const b = periodBounds(today, per); let spent = 0, got = 0, n = 0;
+      for (const t of rows) if (t.date >= b.from && t.date <= b.to) { n++; if (t.amount < 0) spent -= t.amount; else got += t.amount; }
+      out[per] = { from: b.from, to: b.to, label: b.label, out: round2(spent), in: round2(got), count: n };
+    }
+    const yearAgo = addDays(addMonths(today, -12), 1); let first = null, net = 0, gotY = 0;
+    for (const t of rows) if (t.date >= yearAgo && t.date <= today) { if (!first || t.date < first) first = t.date; if (t.amount < 0) net -= t.amount; else gotY += t.amount; }
+    const months = first ? Math.max(1, Math.min(12, Math.round(daysBetween(first, today) / 30.44) || 1)) : 0;
+    out.avg = months ? { months, out: round2(net / months), in: round2(gotY / months) } : null;
+    return out;
   }
   // Descriptions are matched as " word word " text. The cleaned-up form of each description is remembered, because
   // rules are checked against the same descriptions over and over (imports, the rules card, broad-rule checks).
@@ -1339,6 +1427,6 @@ const BudgetLogic = (() => {
     return rows.map((r, i) => r.map((v, j) => (i > 0 && j === 3 ? v : q(v))).join(',')).join('\n');
   }
 
-  return { syncSwitchItems, broadRules, stepBack, removeRepayment, LAYOUT_WIDTHS, normaliseLayouts, monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, familyIds, rollUp, budgetTotal, switchPeople, startSwitch, rescanSwitch, switchProgress, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, budgetStatus, summary, nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, toCSV };
+  return { shopKey, shopName, shopTotals, periodTotals, syncSwitchItems, broadRules, stepBack, removeRepayment, LAYOUT_WIDTHS, normaliseLayouts, monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, familyIds, rollUp, budgetTotal, switchPeople, startSwitch, rescanSwitch, switchProgress, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, budgetStatus, summary, nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, toCSV };
 })();
 if (typeof module !== 'undefined') module.exports = BudgetLogic;

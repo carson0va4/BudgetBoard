@@ -244,6 +244,22 @@ details.tableview table { margin-top: 8px; font-size: 13px; }
 .tx-cat-btn { min-width: 150px; max-width: 240px; padding: 5px 26px 5px 8px; font: inherit; font-size: 13.5px; text-align: left; color: var(--ink); background: var(--surface) no-repeat right 9px center / 9px 6px; background-image: linear-gradient(45deg, transparent 50%, var(--ink-3) 50%), linear-gradient(-45deg, transparent 50%, var(--ink-3) 50%); background-size: 5px 5px, 5px 5px; background-position: right 13px center, right 8px center; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tx-cat-btn:hover { border-color: var(--ink-4); }
 .tx-cat-btn:focus-visible { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.shop-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 8px 6px; border-top: 1px solid var(--grid); border-radius: 6px; cursor: pointer; }
+.shop-row:first-child { border-top: 0; }
+.shop-row:hover { background: var(--surface-2); }
+.shop-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.shop-row .name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.shop-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shop-bar { grid-column: 1 / -1; height: 6px; background: var(--surface-2); border-radius: 99px; overflow: hidden; }
+.shop-bar i { display: block; height: 100%; border-radius: 99px; }
+@container widget (max-width: 300px) { .shop-row .amt .muted { display: none; } }
+.search-totals { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 10px 12px; margin: 0 0 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); font-size: 13.5px; }
+.st-q { font-weight: 600; margin-right: 4px; overflow-wrap: anywhere; }
+.st-fig { font: inherit; color: var(--ink-2); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 4px 9px; cursor: pointer; white-space: nowrap; }
+.st-fig b { color: var(--ink); }
+.st-fig:hover:not(:disabled) { border-color: var(--accent); }
+.st-fig:disabled { cursor: default; opacity: .65; }
+.st-avg { color: var(--ink-3); white-space: nowrap; }
 .tx-more { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px; }
 .tx-more:empty { display: none; }
 .choice-row { display: grid; grid-template-columns: minmax(200px, 260px) 1fr minmax(170px, 220px) auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--grid); }
@@ -561,6 +577,7 @@ const BudgetLogic = (() => {
   const SOON_DAYS = 14;              // "due soon" window for the summary tile
   const BUDGET_WARN = 0.9;           // spend/limit ratio that shows "Close to limit"
   const LOAN_MAX_YEARS = 40;         // forecast stops here if a loan never pays off
+  const SHOP_CHART_TOP = 10;         // shops named in the Spending by shop chart; the rest are added up
   const MAX_TRANSACTIONS = 50000;    // storage ceiling (about 7 MB of data); the newest are kept if it's ever reached
   const SLOTS = 8;                   // categorical colour slots (9th+ folds into "Other")
   const PHOTO_MAX_CHARS = 3000000;   // largest house photo kept in the data (about 2 MB of image)
@@ -841,6 +858,7 @@ const BudgetLogic = (() => {
     superProjection: { label: 'Super projection to retirement (today’s dollars)', types: ['line'], period: false },
     superHistory: { label: 'Super balance from your statements', types: ['line', 'bar'], period: false },
     monthCompare: { label: 'This month vs last month, by category', types: ['hbar'], period: false },
+    byShop: { label: 'Spending by shop', types: ['hbar', 'doughnut'], period: true },
   };
   function foldOther(rows) { // rows: [{name, value, slot}] sorted desc; slot 0 folds into Other
     const keep = rows.filter((r) => r.slot > 0); const other = rows.filter((r) => r.slot === 0).reduce((s, r) => s + r.value, 0);
@@ -886,6 +904,14 @@ const BudgetLogic = (() => {
       const rows = foldOther(Object.keys(m).map((id) => ({ id, name: catName(id), value: m[id], slot: catSlot(id) })).sort((a, b) => b.value - a.value));
       const otherIds = Object.keys(m).filter((id) => !(catSlot(id) > 0));
       return { drill: (si, i) => ({ from, to, dir: 'out', countable: true, catIds: familyIds(state, rows[i].id ? [rows[i].id] : otherIds) }),
+        labels: rows.map((r) => r.name), perPoint: rows.map((r) => r.slot), series: [{ name: 'Spent', slot: 1, values: rows.map((r) => r.value) }] };
+    }
+    if (spec.source === 'byShop') {
+      const from = periodFrom(today, months), to = monthBounds(today, 0).to;
+      const all = shopTotals(state, from, to); const top = all.slice(0, SHOP_CHART_TOP); const rest = all.slice(SHOP_CHART_TOP);
+      const rows = top.map((x) => ({ key: x.key, name: x.name, value: x.total, slot: catSlot(x.categoryId) }));
+      if (rest.length) rows.push({ key: null, name: rest.length + ' other ' + (rest.length === 1 ? 'shop' : 'shops'), value: round2(rest.reduce((n, x) => n + x.total, 0)), slot: 0 });
+      return { drill: (si, i) => (rows[i].key ? { from, to, dir: 'out', countable: true, shop: rows[i].key } : { from, to, dir: 'out', countable: true }),
         labels: rows.map((r) => r.name), perPoint: rows.map((r) => r.slot), series: [{ name: 'Spent', slot: 1, values: rows.map((r) => r.value) }] };
     }
     if (spec.source === 'categoryTrend') {
@@ -1177,6 +1203,84 @@ const BudgetLogic = (() => {
     // Names that cover several kinds of spending keep their second word ("uber eats" vs "uber trip").
     const broad = ['uber', 'apple', 'google', 'amazon', 'paypal', 'square', 'the', 'microsoft', 'ebay'];
     return (w[0].length >= 4 && !broad.includes(w[0])) || w.length === 1 ? w[0] : w.slice(0, 2).join(' ');
+  }
+  // ---- Shops ----
+  // Which shop a transaction is from, as a short key: a rule whose pattern starts the shop's name wins ("body fit",
+  // "uber eats"); otherwise the same key a remembered rule would use ("woolworths", "uber trip", "the winston").
+  // Payment services in front of the name ("SQ *", "PAYPAL *") are skipped. A rule that names a place
+  // ("kingston") doesn't count, because it doesn't start the shop's name.
+  const SHOP_BROAD = ['uber', 'apple', 'google', 'amazon', 'microsoft', 'ebay', 'the', 'big', 'st', 'mr', 'dr', 'my', 'go'];
+  const PAY_PREFIX = ['sq', 'square', 'paypal', 'pp', 'sp', 'zlr', 'tst', 'ls', 'ezi', 'smp', 'cba', 'nab'];
+  const SHOP_NOISE = ['com', 'net', 'org', 'www', 'help', 'pending', 'bill', 'au'];
+  function shopWords(desc) {
+    const w = merchantKey(desc).split(' ').filter((x) => x && !SHOP_NOISE.includes(x));
+    while (w.length > 1 && PAY_PREFIX.includes(w[0])) w.shift();
+    return w;
+  }
+  function shopKey(state, desc) {
+    const w = shopWords(desc);
+    const name = w.join(' ');
+    let best = '';
+    for (const r of state.rules || []) { const p = r.pattern; if (p.length > best.length && (name === p || name.startsWith(p + ' '))) best = p; }
+    if (best) return best;
+    // One word names the shop, unless it's a name that covers several (Uber Eats / Uber Trip, The …) or very short.
+    return w.length > 1 && (SHOP_BROAD.includes(w[0]) || w[0].length <= 2) ? w.slice(0, 2).join(' ') : (w[0] || '');
+  }
+  // How to show a shop's key: the casing seen in a description that isn't all capitals ("Kip", "Body Fit"),
+  // otherwise capitalised words, with short names in capitals ("BWS", "KFC").
+  const SMALL_WORDS = ['the', 'and', 'of', 'at', 'on', 'in', 'by', 'for'];
+  function shopName(key, descriptions) {
+    let words = key.split(' ');
+    // Several different descriptions that all share more words than the key name the shop better ("chemist" seen
+    // as "Chemist Warehouse Kingston" and "Chemist Warehouse Hobart" is "Chemist Warehouse").
+    const distinct = [...new Set(descriptions)];
+    if (distinct.length > 1) {
+      const lists = distinct.map(shopWords); let n = 0;
+      while (lists.every((l) => l[n] !== undefined && l[n] === lists[0][n])) n++;
+      if (n > words.length && lists[0].slice(0, words.length).join(' ') === key) words = lists[0].slice(0, n);
+    }
+    for (const d of descriptions) {
+      if (d === d.toUpperCase()) continue;
+      const m = new RegExp('\\b' + words.map((x) => x.replace(/[^a-z0-9&]/g, '')).join('\\W+(?:\\w+\\W+)?') + '\\b', 'i').exec(d);
+      if (m) return m[0].replace(/[^A-Za-z0-9&'’-]+/g, ' ').trim();
+    }
+    // Short names banks write in capitals (BWS, KFC, IGA) stay in capitals; everyday words don't.
+    return words.map((x) => (x.length <= 3 && !SMALL_WORDS.includes(x) && !SHOP_BROAD.includes(x) && /^[a-z]+$/.test(x) ? x.toUpperCase() : x[0].toUpperCase() + x.slice(1))).join(' ');
+  }
+  // Spending by shop between two dates (inclusive): transfers between your accounts, home loan repayments and
+  // income are left out; a refund from a shop takes it off. Biggest first. Each shop has its name, total,
+  // number of purchases and its most common category.
+  function shopTotals(state, from, to) {
+    const cats = new Map(state.categories.map((c) => [c.id, c])); const by = new Map();
+    // Names come from all of a shop's transactions, so a shop is called the same thing whatever the period.
+    const keyOf = new Map(); const names = new Map();
+    const key = (d) => { let k = keyOf.get(d); if (k === undefined) { k = shopKey(state, d); keyOf.set(d, k); const a = names.get(k) || []; if (a.length < 8) a.push(d); names.set(k, a); } return k; };
+    for (const t of countable(state)) {
+      if (t.loan) continue;
+      const c = cats.get(t.categoryId); if (c && (c.kind === 'income' || c.kind === 'loan')) continue;
+      if (t.amount > 0 && !c) continue;
+      const k = key(t.description); if (!k || t.date < from || t.date > to) continue;
+      let g = by.get(k); if (!g) by.set(k, (g = { key: k, total: 0, count: 0, cats: {} }));
+      g.total -= t.amount; if (t.amount < 0) g.count++;
+      if (t.categoryId) g.cats[t.categoryId] = (g.cats[t.categoryId] || 0) + 1;
+    }
+    return [...by.values()].filter((g) => g.total > 0.004).map((g) => ({ key: g.key, name: shopName(g.key, names.get(g.key) || []), total: round2(g.total), count: g.count,
+      categoryId: Object.keys(g.cats).sort((a, b) => g.cats[b] - g.cats[a])[0] || null })).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+  }
+  // Totals for a set of transactions (say, a search) over this week, fortnight, month and year, plus a monthly
+  // average over the last 12 months (or since the first one, if that's sooner). Money out is net of refunds.
+  function periodTotals(rows, today) {
+    const out = {};
+    for (const per of Object.keys(OVERVIEW_PERIODS)) {
+      const b = periodBounds(today, per); let spent = 0, got = 0, n = 0;
+      for (const t of rows) if (t.date >= b.from && t.date <= b.to) { n++; if (t.amount < 0) spent -= t.amount; else got += t.amount; }
+      out[per] = { from: b.from, to: b.to, label: b.label, out: round2(spent), in: round2(got), count: n };
+    }
+    const yearAgo = addDays(addMonths(today, -12), 1); let first = null, net = 0, gotY = 0;
+    for (const t of rows) if (t.date >= yearAgo && t.date <= today) { if (!first || t.date < first) first = t.date; if (t.amount < 0) net -= t.amount; else gotY += t.amount; }
+    const months = first ? Math.max(1, Math.min(12, Math.round(daysBetween(first, today) / 30.44) || 1)) : 0;
+    out.avg = months ? { months, out: round2(net / months), in: round2(gotY / months) } : null;
+    return out;
   }
   // Descriptions are matched as " word word " text. The cleaned-up form of each description is remembered, because
   // rules are checked against the same descriptions over and over (imports, the rules card, broad-rule checks).
@@ -1895,7 +1999,7 @@ const BudgetLogic = (() => {
     return rows.map((r, i) => r.map((v, j) => (i > 0 && j === 3 ? v : q(v))).join(',')).join('\n');
   }
 
-  return { syncSwitchItems, broadRules, stepBack, removeRepayment, LAYOUT_WIDTHS, normaliseLayouts, monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, familyIds, rollUp, budgetTotal, switchPeople, startSwitch, rescanSwitch, switchProgress, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, budgetStatus, summary, nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, toCSV };
+  return { shopKey, shopName, shopTotals, periodTotals, syncSwitchItems, broadRules, stepBack, removeRepayment, LAYOUT_WIDTHS, normaliseLayouts, monthCalendar, PAY_METHODS, billMethod, ruleFor, applyRules, billPresetFor, switchAddBill, familyIds, rollUp, budgetTotal, switchPeople, startSwitch, rescanSwitch, switchProgress, OVERVIEW_PERIODS, periodBounds, perPeriod, shortRange, FREQS, LOAN_FREQS, CHART_SOURCES, UPCOMING_DAYS, SOON_DAYS, parseDate, iso, addDays, addMonths, daysBetween, advance, monthKey, monthBounds, round2, monthlyEquivalent, upcomingBills, billsMonthlyTotal, minRepayment, periodInterest, applyRepayment, projectLoan, totals, spendByCategory, budgetStatus, summary, nextSlot, chartData, transferIds, countable, looksLikeTransfer, csvSignature, findProfile, applyImport, findRecurring, prettyName, monthlySummary, monthsWithData, shiftMonth, compareVersions, parseCSV, parseBankDate, parseAmount, guessMapping, rowsToItems, merchantKey, rulePatternFor, categoriseContext, categorise, prepareImport, SUPER_FACTS, SUPER_RETURNS, SUPER_RATE_KEYS, projectSuper, superIncome, superCapCheck, superHistory, superChecks, validPhoto, PHOTO_MAX_CHARS, normaliseState, emptyState, exampleState, toCSV };
 })();
 if (typeof module !== 'undefined') module.exports = BudgetLogic;
 
@@ -1905,7 +2009,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
 (() => {
   'use strict';
   const L = BudgetLogic;
-  const APP_VERSION = '0.27.0';  // filled in from Directory.Build.props by ui/build.py
+  const APP_VERSION = '0.28.0';  // filled in from Directory.Build.props by ui/build.py
 
   // ---- Tweakable constants ----
   const TEAL = '#0e7f81';               // default accent (custom accent overrides it)
@@ -1919,6 +2023,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
   const DATA_FILE_MAX_BYTES = 20 * 1024 * 1024;    // refuse to open data files bigger than this
   const TABLE_ROWS = 100;               // transactions drawn at once on the Transactions page (Show more adds this many)
   const SEARCH_DELAY_MS = 150;          // wait this long after the last key before searching
+  const SHOPS_SHOWN = 8;                // shops listed in the Top shops widget before Show all
   const CURRENCIES = { AUD: 'en-AU', NZD: 'en-NZ', USD: 'en-US', CAD: 'en-CA', GBP: 'en-GB', EUR: 'en-IE' };
   const LS = { state: 'budgetboard.state', savedAt: 'budgetboard.savedAt', theme: 'budgetboard.theme', accentMode: 'budgetboard.accentMode', accentCustom: 'budgetboard.accentCustom' };
   // Saving straight to a file needs the File System Access API (Edge and Chrome; not Firefox).
@@ -1967,7 +2072,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
 
   // ---- State ----
   let state = null;
-  const ui = { layoutEdit: false, layoutFocus: null, calMonth: 0, switchFold: {}, billMethod: '', txMonth: 'all', txCat: 'all', txSearch: '', txRange: null, superReal: true, summaryMonth: null, ruleOpen: {}, ruleQuery: '' };
+  const ui = { layoutEdit: false, layoutFocus: null, calMonth: 0, switchFold: {}, billMethod: '', txMonth: 'all', txCat: 'all', txSearch: '', txRange: null, superReal: true, summaryMonth: null, ruleOpen: {}, ruleQuery: '', shopsAll: false };
   let fileHandle = null;                 // FileSystemFileHandle of your data file
   let fileStatus = 'none';               // none | connected | needs-permission | error
   let fileError = null, saving = false, saveQueued = false, saveTimer = null;
@@ -2191,6 +2296,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
   }
   const cat = (id) => state.categories.find((c) => c.id === id) || null;
   const slotVar = (slot) => (slot === -1 ? 'var(--ink-4)' : slot ? 'var(--s' + slot + ')' : 'var(--s-other)');
+  const catSlotOf = (id) => { const c = cat(id); return c ? c.slot : 0; };
   const catDot = (id) => { const c = cat(id); return el('span', { class: 'dot', style: 'background:' + slotVar(c ? c.slot : 0), 'aria-hidden': 'true' }); };
   // "Groceries › Alcohol" for a subcategory.
   const catFull = (id) => { const c = cat(id); if (!c) return 'Uncategorised'; const p = c.parentId ? cat(c.parentId) : null; return p ? p.name + ' › ' + c.name : c.name; };
@@ -2653,11 +2759,13 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     if (g.dir === 'out' && t.amount >= 0) return false;
     if (g.countable && tIds.has(t.categoryId)) return false;
     if (g.catIds) { const want = noCat(t.categoryId) ? g.catIds.some(noCat) : g.catIds.includes(t.categoryId); if (!want) return false; }
+    if (g.shop && (t.loan || L.shopKey(state, t.description) !== g.shop)) return false;
     return true;
   }
   function rangeLabel(g) {
     const names = g.catIds ? g.catIds.map((id) => (noCat(id) ? 'Uncategorised' : (cat(id) || { name: id }).name)) : [];
-    return [g.dir === 'in' ? 'Money in' : g.dir === 'out' ? (names.length ? '' : 'Money out') : '', names.length > 3 ? names.length + ' categories' : names.join(', '), L.shortRange(g.from, g.to)].filter(Boolean).join(' · ');
+    const shop = g.shop ? (shopsFor(g.from, g.to).find((x) => x.key === g.shop) || { name: g.shop }).name : '';
+    return [shop || (g.dir === 'in' ? 'Money in' : g.dir === 'out' ? (names.length ? '' : 'Money out') : ''), names.length > 3 ? names.length + ' categories' : names.join(', '), L.shortRange(g.from, g.to)].filter(Boolean).join(' · ');
   }
   function drillFrom(data, si, i) {
     if (!data.drill) return null;
@@ -2805,6 +2913,24 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     const scaled = per !== 'month' && state.categories.some((c) => c.kind === 'spend' && c.limit > 0) ? ' · monthly budgets scaled to a ' + L.OVERVIEW_PERIODS[per].noun : '';
     return card('Spending this ' + L.OVERVIEW_PERIODS[per].noun, left + (left === 1 ? ' day' : ' days') + ' to go' + scaled + ' · tap a category to see its transactions', btn('Budgets', () => goto('spending'), 'small ghost'), budgetRows(false, per));
   }
+  // Top shops for the Overview's period (week, fortnight, month or year). Click a shop to see its transactions.
+  let shopCache = null, shopCacheKey = '';
+  function shopsFor(from, to) { const k = rev + '|' + from + '|' + to; if (shopCacheKey !== k) { shopCache = L.shopTotals(state, from, to); shopCacheKey = k; } return shopCache; }
+  function widgetShops() {
+    const per = state.settings.overviewPeriod || 'month'; const noun = L.OVERVIEW_PERIODS[per].noun; const b = L.periodBounds(today(), per);
+    const all = shopsFor(b.from, b.to); const list = ui.shopsAll ? all : all.slice(0, SHOPS_SHOWN);
+    const max = all.length ? all[0].total : 0;
+    const body = all.length ? el('div', { class: 'rows shop-rows' }, list.map((x) => el('div', { class: 'shop-row', role: 'button', tabindex: '0', title: 'See ' + x.name + ' transactions this ' + noun,
+        onclick: () => showRange({ from: b.from, to: b.to, dir: 'out', countable: true, shop: x.key, label: x.name + ' · ' + L.shortRange(b.from, b.to) }),
+        onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } },
+      el('span', { class: 'name' }, catDot(x.categoryId), el('span', { class: 'shop-name', text: x.name })),
+      el('span', { class: 'amt small' }, el('b', { text: money(x.total, 'whole') }), el('span', { class: 'muted', text: ' · ' + x.count + (x.count === 1 ? ' purchase' : ' purchases') })),
+      el('div', { class: 'shop-bar', 'aria-hidden': 'true' }, el('i', { style: 'width:' + (max ? Math.max(2, (x.total / max) * 100) : 0).toFixed(1) + '%;background:' + slotVar(catSlotOf(x.categoryId)) })))))
+      : el('div', { class: 'empty' }, el('p', { text: 'No spending this ' + noun + ' yet.' }));
+    const foot = all.length > SHOPS_SHOWN ? el('div', { class: 'card-foot' }, el('span', { class: 'muted small', text: all.length + ' shops this ' + noun }),
+      el('button', { class: 'linkbtn', type: 'button', text: ui.shopsAll ? 'Show fewer' : 'Show all ' + all.length, onclick: () => { ui.shopsAll = !ui.shopsAll; render(); } })) : null;
+    return card('Top shops this ' + noun, b.label + ' · click a shop to see its transactions. Search Transactions for totals over other periods.', null, body, foot);
+  }
   function txRow(t) {
     return el('div', { class: 'row click', role: 'button', tabindex: '0', onclick: () => txForm(t), onkeydown: (e) => { if (e.key === 'Enter') txForm(t); } },
       catDot(t.categoryId),
@@ -2830,6 +2956,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
       { id: 'bills', name: 'Upcoming bills', w: 6, build: widgetBills },
       { id: 'loan', name: 'Home loan', w: 6, build: widgetLoan },
       { id: 'spending', name: 'Spending', w: 6, build: widgetSpending },
+      { id: 'shops', name: 'Top shops', w: 6, build: widgetShops },
       { id: 'recent', name: 'Recent transactions', w: 6, build: widgetRecent },
       { id: 'super', name: 'Super', w: 12, build: widgetSuper },
     ];
@@ -2840,7 +2967,12 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
   function layoutFor(page, widgets) {
     const saved = (state.settings.layouts && state.settings.layouts[page]) || []; const ids = new Set(widgets.map((w) => w.id));
     const out = saved.filter((x) => ids.has(x.id)).map((x) => Object.assign({}, x));
-    for (const w of widgets) if (!out.some((x) => x.id === w.id)) out.push({ id: w.id, w: w.w, h: 0, hidden: false });
+    // A widget the layout doesn't know yet goes after the one listed before it (a new chart after the last one).
+    widgets.forEach((w, i) => {
+      if (out.some((x) => x.id === w.id)) return;
+      let at = out.length; for (let j = i - 1; j >= 0; j--) { const k = out.findIndex((x) => x.id === widgets[j].id); if (k >= 0) { at = k + 1; break; } }
+      out.splice(at, 0, { id: w.id, w: w.w, h: 0, hidden: false });
+    });
     return out;
   }
   const saveLayout = (page, entries, msg) => commit((st) => { st.settings.layouts = st.settings.layouts || {}; st.settings.layouts[page] = entries.map((x) => ({ id: x.id, w: x.w, h: x.h, hidden: !!x.hidden })); }, msg || null);
@@ -2931,13 +3063,36 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
 
   // Lower-cased descriptions are kept between searches (keyed by the description text itself).
   const lowerDesc = new Map();
-  const lower = (d) => { let v = lowerDesc.get(d); if (v === undefined) { if (lowerDesc.size > 20000) lowerDesc.clear(); v = d.toLowerCase(); lowerDesc.set(d, v); } return v; };
+  // Search text for a description: as written, plus without punctuation, so "uber eats" finds "UBER *EATS".
+  const squash = (x) => x.toLowerCase().replace(/[^a-z0-9&]+/g, ' ').trim();
+  const lower = (d) => { let v = lowerDesc.get(d); if (v === undefined) { if (lowerDesc.size > 20000) lowerDesc.clear(); v = d.toLowerCase() + '\n' + squash(d); lowerDesc.set(d, v); } return v; };
+  const matches = (d, q, qs) => { const v = lower(d); return v.includes(q) || (qs !== '' && v.includes(qs)); };
+  // The category filter as a test (a main category includes its subcategories).
+  function catFilter() { if (ui.txCat === 'all') return () => true; if (ui.txCat === 'none') return (t) => !t.categoryId; const fam = new Set(L.familyIds(state, [ui.txCat])); return (t) => fam.has(t.categoryId); }
   function filteredTx() {
     const q = ui.txSearch.trim().toLowerCase();
     const g = ui.txRange; const tIds = g ? L.transferIds(state) : null;
-    const month = ui.txMonth === 'all' ? null : ui.txMonth;
-    const fam = ui.txCat === 'all' || ui.txCat === 'none' ? null : new Set(L.familyIds(state, [ui.txCat]));
-    return state.transactions.filter((t) => (!month || t.date.startsWith(month)) && (!fam ? (ui.txCat !== 'none' || !t.categoryId) : fam.has(t.categoryId)) && (!q || lower(t.description).includes(q)) && (!g || inTxRange(t, g, tIds)));
+    const month = ui.txMonth === 'all' ? null : ui.txMonth; const catOk = catFilter(); const qs = squash(q);
+    return state.transactions.filter((t) => (!month || t.date.startsWith(month)) && catOk(t) && (!q || matches(t.description, q, qs)) && (!g || inTxRange(t, g, tIds)));
+  }
+  // While searching: how much the matching transactions came to this week, fortnight, month and year, and a
+  // monthly average. Uses the search and category filter (not the month), and leaves out transfers between your
+  // accounts like the other totals. Clicking a figure shows those transactions.
+  function searchTotals() {
+    const text = ui.txSearch.trim(); const q = text.toLowerCase(); if (!q) return null;
+    const tIds = L.transferIds(state); const catOk = catFilter(); let nT = 0;
+    const qs = squash(q);
+    const rows = state.transactions.filter((t) => { if (!catOk(t) || !matches(t.description, q, qs)) return false; if (tIds.has(t.categoryId)) { nT++; return false; } return true; });
+    if (!rows.length) return nT ? el('div', { class: 'search-totals muted small', text: 'Only transfers between your accounts match, so there’s nothing to add up.' }) : null;
+    const p = L.periodTotals(rows, today()); const dir = rows.some((t) => t.amount < 0) ? 'out' : 'in';
+    const fig = (per) => { const x = p[per]; const noun = L.OVERVIEW_PERIODS[per].noun;
+      return el('button', { type: 'button', class: 'st-fig', title: x.count ? 'Show them (' + x.label + ')' : x.label, disabled: !x.count ? true : null,
+        onclick: () => { ui.txMonth = 'all'; ui.txRange = { from: x.from, to: x.to, dir, countable: true, label: (dir === 'out' ? 'Money out' : 'Money in') + ' · this ' + noun + ' · ' + L.shortRange(x.from, x.to) }; render(); } },
+        el('b', { text: money(x[dir], 'whole') }), el('span', { text: ' this ' + noun })); };
+    return el('div', { class: 'search-totals', role: 'group', 'aria-label': 'Totals for this search' },
+      el('span', { class: 'st-q', text: (dir === 'out' ? 'Spent on “' : 'Received from “') + text + '”' }),
+      ...Object.keys(L.OVERVIEW_PERIODS).map(fig),
+      p.avg ? el('span', { class: 'st-avg', text: 'about ' + money(p.avg[dir], 'whole') + ' a month' + (p.avg.months < 12 ? ' (over ' + p.avg.months + (p.avg.months === 1 ? ' month)' : ' months)') : '') }) : null);
   }
   function pageTransactions() {
     const months = [...new Set(state.transactions.map((t) => L.monthKey(t.date)))].sort().reverse();
@@ -2951,13 +3106,13 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     let searchTimer = null;
     const search = el('input', { id: 'txSearch', type: 'search', placeholder: 'Search descriptions', value: ui.txSearch, 'aria-label': 'Search descriptions',
       oninput: (e) => { ui.txSearch = e.target.value; clearTimeout(searchTimer); searchTimer = setTimeout(updateTable, e.target.value ? SEARCH_DELAY_MS : 0); } });
-    const sumLine = el('p', { class: 'muted small', 'aria-live': 'polite' }); const host = el('div', { class: 'table-wrap' });
+    const sumLine = el('p', { class: 'muted small', 'aria-live': 'polite' }); const host = el('div', { class: 'table-wrap' }); const totalsBox = el('div');
     let shown = TABLE_ROWS;
     const txRow = (t) => el('tr', { class: 'click', tabindex: '0', onclick: () => txForm(t), onkeydown: (e) => { if (e.key === 'Enter') txForm(t); } },
       el('td', { class: 'num', text: fmtDate(t.date, true) }), el('td', null, t.description, t.billId ? el('span', { class: 'pill auto', style: 'margin-left:8px', text: 'Bill' }) : null, t.loan ? el('span', { class: 'pill auto', style: 'margin-left:8px', text: money(t.loan.principal, 'whole') + ' principal' }) : null),
       el('td', null, t.loan ? catLabel(t.categoryId) : txCatSelect(t)), el('td', { class: 'amt ' + (t.amount >= 0 ? 'pos' : ''), text: signed(t.amount) }));
     function updateTable() {
-      shown = TABLE_ROWS;
+      shown = TABLE_ROWS; const st = searchTotals(); totalsBox.replaceChildren(...(st ? [st] : []));
       const rows = filteredTx(); const tIds = L.transferIds(state); let tin = 0, tout = 0, nT = 0; for (const t of rows) { if (tIds.has(t.categoryId)) { nT++; continue; } if (t.amount >= 0) tin += t.amount; else tout -= t.amount; }
       sumLine.textContent = rows.length + (rows.length === 1 ? ' transaction' : ' transactions') + ' · in ' + money(tin) + ' · out ' + money(tout) + ' · net ' + signed(L.round2(tin - tout)) + (nT ? ' · ' + nT + (nT === 1 ? ' transfer' : ' transfers') + ' between your accounts not counted' : '');
       if (!rows.length) { host.replaceChildren(el('div', { class: 'empty' }, el('p', { text: state.transactions.length ? 'No transactions match these filters.' : 'No transactions yet.' }))); return; }
@@ -2978,7 +3133,7 @@ if (typeof module !== 'undefined') module.exports = BudgetLogic;
     return el('div', { class: 'stack' }, el('section', { class: 'card' },
       el('div', { class: 'filters' }, ui.txRange ? el('span', { class: 'chip-filter' }, el('span', { text: ui.txRange.label || rangeLabel(ui.txRange) }), el('button', { type: 'button', class: 'chip-x', 'aria-label': 'Remove this filter', title: 'Remove this filter', text: '×', onclick: () => { ui.txRange = null; render(); } })) : null,
         monthSel, catSel, search, btn('Clear filters', () => { ui.txMonth = 'all'; ui.txCat = 'all'; ui.txSearch = ''; ui.txRange = null; render(); }, 'ghost small'), btn('Import CSV…', () => goto('import'), 'small primary')),
-      sumLine, host,
+      totalsBox, sumLine, host,
       el('div', { class: 'card-foot' }, el('span', { text: 'Tip: change a category right in the list (other transactions from the same shop follow), or click a row to edit it, delete it or make it a bill.' }), el('span', { class: 'top-actions' }, btn('Copy as CSV', copyCSV, 'small'), btn('Download CSV', () => saveFile('budget-transactions-' + today() + '.csv', L.toCSV(state)), 'small')))), rulesCard(true));
   }
 

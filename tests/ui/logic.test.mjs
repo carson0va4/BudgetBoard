@@ -504,3 +504,40 @@ test('loading keeps up to 50,000 transactions, and the newest if there are more'
   assert.equal(n.transactions.length, 50000);
   assert.ok(n.transactions.some((t) => t.id === 't0'));
 });
+
+test('shops: grouped by name, rules that start the name win, totals net of refunds', () => {
+  const s = L.emptyState();
+  s.rules = [{ id: 'r1', pattern: 'body fit', categoryId: 'health' }, { id: 'r2', pattern: 'kingston', categoryId: 'groceries' }];
+  const tx = (id, date, description, amount, categoryId) => ({ id, date, description, amount, categoryId });
+  s.transactions = [
+    tx('a', '2026-12-01', 'UBER *EATS PENDING', -30, 'eating'), tx('b', '2026-12-05', 'Uber Eats Sydney AU', -25.5, 'eating'),
+    tx('c', '2026-12-06', 'UBER *TRIP HELP.UBER.COM', -18, 'transport'), tx('d', '2026-12-02', 'WOOLWORTHS 3341 KINGSTON', -120, 'groceries'),
+    tx('e', '2026-12-03', 'Woolworths Metro Hobart', -40, 'groceries'), tx('f', '2026-12-04', 'WOOLWORTHS 3341 KINGSTON', 15, 'groceries'),
+    tx('g', '2026-12-04', 'Body Fit Training', -131, 'health'), tx('h', '2026-12-04', 'SALARY ACME', 3000, 'income'),
+    tx('i', '2026-11-20', 'UBER *EATS PENDING', -99, 'eating'), tx('j', '2026-12-04', 'Home loan repayment', -2000, 'loan'),
+  ];
+  s.transactions[9].loan = { principal: 700, interest: 1300 };
+  assert.equal(L.shopKey(s, 'BUNNINGS KINGSTON'), 'bunnings'); // a place rule doesn't name the shop
+  assert.equal(L.shopKey(s, 'SQ *SALAMANCA MARKET'), 'salamanca');
+  const t = L.shopTotals(s, '2026-12-01', '2026-12-31');
+  assert.deepEqual(t.map((x) => [x.name, x.total, x.count]), [['Woolworths', 145, 2], ['Body Fit', 131, 1], ['Uber Eats', 55.5, 2], ['Uber Trip', 18, 1]]);
+  assert.equal(t[0].categoryId, 'groceries');
+  // Transfers between your own accounts aren't spending.
+  s.transactions.push(tx('k', '2026-12-04', 'Transfer to savings', -500, 'transfer'));
+  assert.ok(!L.shopTotals(s, '2026-12-01', '2026-12-31').some((x) => x.total === 500));
+  // The chart: top shops by spending, clicking one shows its transactions.
+  const c = L.chartData(s, { source: 'byShop', type: 'hbar', months: 1 }, '2026-12-08');
+  assert.deepEqual(c.labels, ['Woolworths', 'Body Fit', 'Uber Eats', 'Uber Trip']);
+  assert.equal(c.drill(0, 2).shop, 'uber eats');
+});
+
+test('period totals for a set of transactions: week, fortnight, month, year and a monthly average', () => {
+  const tx = (date, amount) => ({ id: date + amount, date, description: 'UBER *EATS', amount, categoryId: 'eating' });
+  const rows = [tx('2026-12-08', -20), tx('2026-12-02', -30), tx('2026-11-20', -50), tx('2026-06-01', -100), tx('2026-12-07', 5), tx('2025-12-20', -400)];
+  const p = L.periodTotals(rows, '2026-12-08'); // Tuesday 8 Dec 2026
+  assert.equal(p.week.out, 20); assert.equal(p.week.in, 5); assert.equal(p.week.from, '2026-12-07');
+  assert.equal(p.month.out, 50); assert.equal(p.year.out, 200);
+  assert.equal(p.avg.months, 12); assert.equal(p.avg.out, round2((20 + 30 + 50 + 100 + 400) / 12));
+  assert.equal(L.periodTotals([], '2026-12-08').avg, null);
+  function round2(n) { return Math.round(n * 100) / 100; }
+});

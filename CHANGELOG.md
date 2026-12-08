@@ -8,6 +8,18 @@ Versions before 0.7.0 were built before this repository existed. Their history i
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-08
+
+### Added
+- **Top shops** on the Overview: your biggest shops for the week, fortnight, month or year (it follows the period switch), with a bar, the total and how many purchases. Click a shop to see its transactions for that period. It sits after Spending and can be moved, resized or hidden like the other widgets.
+- **Totals while you search Transactions.** Type a shop or any word (like "uber eats") to see what the matches came to this week, fortnight, month and year, plus a monthly average. Click a figure to list those transactions. Transfers between your accounts are left out, as in the other totals.
+- **Spending by shop** in the chart builder (top 10 shops, the rest added up).
+- Shops are grouped by name: "UBER *EATS PENDING" and "Uber Eats Sydney AU" count as Uber Eats, separate from Uber trips; Woolworths branches count as Woolworths; payment services in front of a name (Square, PayPal) are skipped. A rule that starts a shop's name (like "body fit") names that shop. Refunds come off a shop's total; income, home loan repayments and transfers aren't counted.
+
+### Changed
+- Searching Transactions ignores punctuation, so "uber eats" also finds "UBER *EATS".
+- New Overview widgets now appear next to the one listed before them, not at the end.
+
 ## [0.27.0] - 2026-12-08
 
 ### Changed
@@ -332,6 +344,7 @@ The first version built and released from this repository, and the first build o
 - Example data to explore, light and dark themes, and teal or custom accent colours.
 
 [Unreleased]: https://github.com/carson0va4/BudgetBoard/compare/v0.8.1...HEAD
+[0.28.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.28.0
 [0.27.0]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.27.0
 [0.26.2]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.26.2
 [0.26.1]: https://github.com/carson0va4/BudgetBoard/releases/tag/v0.26.1
